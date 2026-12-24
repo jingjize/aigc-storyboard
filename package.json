@@ -1,0 +1,36 @@
+{
+  "name": "aigc-storyboard",
+  "private": true,
+  "version": "0.1.0",
+  "description": "纸质分镜本风格的 AIGC 点子与分镜脚本工作台：灵感库、分镜画板、风格模板、时间轴预览、导出与 stdio MCP Server。",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "build:mcp": "node scripts/build-mcp.mjs",
+    "mcp": "npm run build:mcp && node dist-mcp/server.js",
+    "test:mcp": "node scripts/test-mcp.mjs",
+    "walkthrough": "node scripts/walkthrough.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.28.2",
+    "oxlint": "^1.98.0",
+    "playwright": "^1.66.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
+  }
+}

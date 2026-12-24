@@ -1,0 +1,83 @@
+export type IdeaFilterTag = '全部' | '短视频' | 'ACG' | 'MV'
+
+export type IdeaTag = '短视频' | 'ACG' | 'MV'
+
+export type ShotScale = '特写' | '近景' | '中景' | '全景' | '远景' | '大远景'
+
+export type CameraMove = '固定' | '推镜' | '拉镜' | '摇镜' | '移镜' | '跟镜' | '环绕' | '升降'
+
+export type ShotImageSource = 'upload' | 'paste' | 'mock-gen'
+
+export interface Shot {
+  id: string
+  order: number
+  scale: ShotScale
+  cameraMove: CameraMove
+  durationSec: number
+  sceneDescription: string
+  imagePrompt: string
+  videoPrompt: string
+  subtitle: string
+  imageUrl?: string
+  imageSource?: ShotImageSource
+  imageLabel?: string
+}
+
+export interface TemplatePreviewTint {
+  bg: string
+  bg2: string
+  accent: string
+  glow: string
+  subject: string
+  line: string
+}
+
+export interface RecommendedShot {
+  scale: ShotScale
+  cameraMove: CameraMove
+}
+
+export interface StyleTemplate {
+  id: string
+  name: string
+  subtitle: string
+  description: string
+  defaultTags: IdeaTag[]
+  visualStyle: string
+  imagePromptKeywords: string
+  videoPromptKeywords: string
+  defaultDurationSec: number
+  recommendedShots: RecommendedShot[]
+  previewTint: TemplatePreviewTint
+  isCustom?: boolean
+}
+
+export interface AppliedTemplateKeywords {
+  image: string
+  video: string
+}
+
+export interface Idea {
+  id: string
+  title: string
+  tags: IdeaTag[]
+  visualStyle: string
+  targetDurationSec: number
+  shots: Shot[]
+  createdAt: string
+  updatedAt?: string
+  isExample?: boolean
+  templateId?: string
+  templateName?: string
+  appliedTemplateKeywords?: AppliedTemplateKeywords
+}
+
+export type MainView = 'board' | 'timeline'
+
+export interface NewIdeaForm {
+  title: string
+  tags: IdeaTag[]
+  visualStyle: string
+  targetDurationSec: number
+  templateId?: string
+}
