@@ -75,6 +75,9 @@ const vite = start('node', ['./node_modules/vite/bin/vite.js', '--host', '127.0.
   IMAGE_API_KEY: '',
   LLM_BASE_URL: mockBase,
   IMAGE_BASE_URL: mockBase,
+  IMAGE_PROVIDER: 'openai',
+  WAVESPEED_POLL_INTERVAL_MS: '40',
+  WAVESPEED_POLL_TIMEOUT_MS: '8000',
 })
 
 let failed = false
@@ -198,6 +201,100 @@ try {
   })
   assert(image500.response.status === 500, '500 should be passed through')
   assert(String(image500.payload.error).includes('500'), `500 error should be readable: ${image500.payload.error}`)
+
+  const wavespeedBase = `http://127.0.0.1:${mockPort}/api/v3`
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      image: {
+        provider: 'wavespeed',
+        baseUrl: wavespeedBase,
+        apiKey: 'sk-test-wavespeed-key',
+        model: 'wavespeed-ai/z-image/turbo',
+      },
+    }),
+  })
+  const wavespeedConfig = await jsonFetch('/api/ai/config')
+  assert(wavespeedConfig.payload.image.provider === 'wavespeed', 'image provider should persist as wavespeed')
+
+  const wavespeedProbe = await jsonFetch('/api/ai/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target: 'image' }),
+  })
+  assert(wavespeedProbe.payload.results.image.ok === true, `WaveSpeed connectivity failed: ${JSON.stringify(wavespeedProbe.payload)}`)
+  assert(
+    String(wavespeedProbe.payload.results.image.message).includes('未发起真实生图 POST'),
+    'WaveSpeed connectivity should state that no billable POST was made',
+  )
+  const statsAfterProbe = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
+  assert(statsAfterProbe.posts === 0, 'WaveSpeed connectivity test must not submit a generation task')
+
+  const wavespeedImage = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9' }),
+  })
+  assert(wavespeedImage.response.ok, `WaveSpeed image generation failed: ${JSON.stringify(wavespeedImage.payload)}`)
+  assert(String(wavespeedImage.payload.imageUrl).startsWith('data:image/'), 'WaveSpeed output URL was not converted to data URL')
+  assert(wavespeedImage.payload.provider === 'wavespeed', 'expected wavespeed provider on image response')
+  const statsAfterGenerate = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
+  assert(statsAfterGenerate.posts === 1, 'WaveSpeed submit POST should happen once without automatic retry')
+  assert(statsAfterGenerate.lastSize === '1280*720', `WaveSpeed size should use asterisk separator: ${statsAfterGenerate.lastSize}`)
+  assert(statsAfterGenerate.polls >= 2, 'WaveSpeed client should poll through processing to completed')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: { model: 'mock-wavespeed-fail' } }),
+  })
+  const wavespeedFail = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'fail please' }),
+  })
+  assert(!wavespeedFail.response.ok, 'WaveSpeed failed status should error')
+  assert(String(wavespeedFail.payload.error).includes('mock wavespeed render failed'), `failed error unreadable: ${wavespeedFail.payload.error}`)
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: { model: 'mock-wavespeed-timeout' } }),
+  })
+  const wavespeedTimeout = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'timeout please' }),
+  })
+  assert(!wavespeedTimeout.response.ok, 'WaveSpeed timeout status should error')
+  assert(String(wavespeedTimeout.payload.error).includes('mock wavespeed timed out'), `timeout error unreadable: ${wavespeedTimeout.payload.error}`)
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: { model: 'mock-wavespeed-code' } }),
+  })
+  const wavespeedCode = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'code please' }),
+  })
+  assert(!wavespeedCode.response.ok, 'WaveSpeed code !== 200 should error')
+  assert(String(wavespeedCode.payload.error).includes('mock wavespeed rejected'), `code error unreadable: ${wavespeedCode.payload.error}`)
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: { model: 'mock-401' } }),
+  })
+  const wavespeed401 = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'auth please' }),
+  })
+  assert(wavespeed401.response.status === 401, 'WaveSpeed 401 should be passed through')
+  assert(String(wavespeed401.payload.error).includes('401'), `WaveSpeed 401 error should be readable: ${wavespeed401.payload.error}`)
 
   writeFileSync(configPath, `${JSON.stringify({ llm: { apiKey: '' }, image: { apiKey: '' } }, null, 2)}\n`)
   const fallbackAgain = await jsonFetch('/api/ai/generate-storyboard', {

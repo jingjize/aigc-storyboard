@@ -4,6 +4,7 @@ import {
   saveAiConfig,
   testAiConnectivity,
   type AiPublicConfig,
+  type ImageProvider,
 } from '../lib/aiClient'
 
 interface ModelSettingsModalProps {
@@ -38,9 +39,15 @@ const PRESETS = [
   },
 ] as const
 
+const WAVESPEED_PRESET = {
+  provider: 'wavespeed' as const,
+  baseUrl: 'https://api.wavespeed.ai/api/v3',
+  model: 'wavespeed-ai/z-image/turbo',
+}
+
 const EMPTY_DRAFT = {
   llm: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' },
-  image: { baseUrl: 'https://api.openai.com/v1', model: 'dall-e-3', apiKey: '' },
+  image: { provider: 'openai' as ImageProvider, baseUrl: 'https://api.openai.com/v1', model: 'dall-e-3', apiKey: '' },
 }
 
 export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
@@ -68,7 +75,12 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
       setConfig(payload)
       setDraft({
         llm: { baseUrl: payload.llm.baseUrl, model: payload.llm.model, apiKey: '' },
-        image: { baseUrl: payload.image.baseUrl, model: payload.image.model, apiKey: '' },
+        image: {
+          provider: payload.image.provider === 'wavespeed' ? 'wavespeed' : 'openai',
+          baseUrl: payload.image.baseUrl,
+          model: payload.image.model,
+          apiKey: '',
+        },
       })
     })
     return () => window.removeEventListener('keydown', onKey)
@@ -79,9 +91,17 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
   const applyPreset = (preset: (typeof PRESETS)[number]) => {
     setDraft((prev) => ({
       llm: { ...prev.llm, ...preset.llm },
-      image: { ...prev.image, ...preset.image },
+      image: { ...prev.image, ...preset.image, provider: 'openai' },
     }))
     setFeedback(`已填入 ${preset.name} 预设，请补全 API Key 后保存。`)
+  }
+
+  const applyWaveSpeedPreset = () => {
+    setDraft((prev) => ({
+      ...prev,
+      image: { ...prev.image, ...WAVESPEED_PRESET },
+    }))
+    setFeedback('已填入 WaveSpeedAI 预设，请补全 API Key 后保存。')
   }
 
   const handleSave = async () => {
@@ -142,7 +162,7 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
             模型设置
           </h2>
           <p className="mt-1 text-sm text-muted">
-            配置 OpenAI 兼容的 LLM 与生图服务。Key 只保存在本地服务端文件，不会写进前端代码。
+            配置 OpenAI 兼容的 LLM，以及 OpenAI 兼容或 WaveSpeedAI v3 生图服务。Key 只保存在本地服务端文件，不会写进前端代码。
           </p>
         </div>
 
@@ -166,6 +186,13 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
                   {preset.name}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={applyWaveSpeedPreset}
+                className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent"
+              >
+                WaveSpeedAI
+              </button>
             </div>
           </div>
 
@@ -179,9 +206,7 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
             onChange={(next) => setDraft((prev) => ({ ...prev, llm: next }))}
             onTest={() => void handleTest('llm')}
           />
-          <EndpointFields
-            title="分镜生图"
-            hint="POST {baseUrl}/images/generations"
+          <ImageEndpointFields
             status={config?.image}
             draft={draft.image}
             testing={testing === 'image'}
@@ -279,6 +304,93 @@ function EndpointFields({
           className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
         />
       </label>
+      <button
+        type="button"
+        disabled={disabled || testing}
+        onClick={onTest}
+        className="mt-3 border border-line px-3 py-1.5 text-xs text-ink hover:border-accent disabled:opacity-50"
+      >
+        {testing ? '正在测试…' : '测试连通性'}
+      </button>
+    </div>
+  )
+}
+
+function ImageEndpointFields({
+  status,
+  draft,
+  testing,
+  disabled,
+  onChange,
+  onTest,
+}: {
+  status?: AiPublicConfig['image']
+  draft: { provider: ImageProvider; baseUrl: string; model: string; apiKey: string }
+  testing: boolean
+  disabled: boolean
+  onChange: (next: { provider: ImageProvider; baseUrl: string; model: string; apiKey: string }) => void
+  onTest: () => void
+}) {
+  const wavespeed = draft.provider === 'wavespeed'
+  return (
+    <div className="border border-line bg-[#fffaf2] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm text-ink">分镜生图</h3>
+          <p className="text-[11px] text-muted">
+            {wavespeed ? 'POST {baseUrl}/{model}，再轮询 predictions/{id}/result' : 'POST {baseUrl}/images/generations'}
+          </p>
+        </div>
+        <p className="text-xs text-muted">
+          {status?.configured ? `已配置 · ${status.apiKeyMasked}` : '未配置 Key · 将回退本地模拟'}
+        </p>
+      </div>
+      <label className="mt-3 block text-xs text-muted">
+        协议
+        <select
+          value={draft.provider}
+          disabled={disabled}
+          onChange={(event) => onChange({ ...draft, provider: event.target.value as ImageProvider })}
+          className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+        >
+          <option value="openai">OpenAI 兼容 /images/generations</option>
+          <option value="wavespeed">WaveSpeedAI v3</option>
+        </select>
+      </label>
+      <label className="mt-3 block text-xs text-muted">
+        Base URL
+        <input
+          value={draft.baseUrl}
+          disabled={disabled}
+          onChange={(event) => onChange({ ...draft, baseUrl: event.target.value })}
+          className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+        />
+      </label>
+      <label className="mt-3 block text-xs text-muted">
+        Model
+        <input
+          value={draft.model}
+          disabled={disabled}
+          onChange={(event) => onChange({ ...draft, model: event.target.value })}
+          className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+        />
+      </label>
+      <label className="mt-3 block text-xs text-muted">
+        API Key
+        <input
+          type="password"
+          value={draft.apiKey}
+          disabled={disabled}
+          placeholder={status?.apiKeySet ? '已保存，留空则保持不变' : '粘贴 API Key'}
+          onChange={(event) => onChange({ ...draft, apiKey: event.target.value })}
+          className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+        />
+      </label>
+      {wavespeed && (
+        <p className="mt-2 text-[11px] text-muted">
+          连通性测试只做配置校验和非计费 GET 探测，不会发起真实生图 POST，避免误扣费。
+        </p>
+      )}
       <button
         type="button"
         disabled={disabled || testing}

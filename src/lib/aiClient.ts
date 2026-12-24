@@ -1,6 +1,8 @@
 import type { Idea, NewIdeaForm, Shot, StyleTemplate } from '../types/storyboard'
 import { createIdeaFromForm, createIdeaFromShots } from './generateStoryboard'
 
+export type ImageProvider = 'openai' | 'wavespeed'
+
 export interface AiPublicEndpoint {
   baseUrl: string
   model: string
@@ -9,15 +11,19 @@ export interface AiPublicEndpoint {
   configured: boolean
 }
 
+export interface AiPublicImageEndpoint extends AiPublicEndpoint {
+  provider: ImageProvider
+}
+
 export interface AiPublicConfig {
   backend: true
   llm: AiPublicEndpoint
-  image: AiPublicEndpoint
+  image: AiPublicImageEndpoint
 }
 
 export interface AiConfigDraft {
   llm: { baseUrl: string; model: string; apiKey: string }
-  image: { baseUrl: string; model: string; apiKey: string }
+  image: { provider: ImageProvider; baseUrl: string; model: string; apiKey: string }
 }
 
 export class AiClientError extends Error {
@@ -67,6 +73,7 @@ export async function saveAiConfig(draft: AiConfigDraft): Promise<AiPublicConfig
         apiKey: draft.llm.apiKey,
       },
       image: {
+        provider: draft.image.provider,
         baseUrl: draft.image.baseUrl,
         model: draft.image.model,
         apiKey: draft.image.apiKey,

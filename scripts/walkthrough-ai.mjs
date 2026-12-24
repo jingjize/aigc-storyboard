@@ -8,6 +8,7 @@ const mockBase = process.env.MOCK_OPENAI_URL ?? 'http://127.0.0.1:8787/v1'
 const artifacts = process.env.WALKTHROUGH_ARTIFACTS ?? '/opt/cursor/artifacts'
 const videoDir = '/tmp/storyboard-ai-video'
 const ideaTitle = '雨巷旧信 · 真实分镜'
+const wavespeedBase = process.env.MOCK_WAVESPEED_URL ?? 'http://127.0.0.1:8787/api/v3'
 
 await mkdir(artifacts, { recursive: true })
 await mkdir(videoDir, { recursive: true })
@@ -32,12 +33,21 @@ async function waitFor(url, timeoutMs = 20000) {
 
 let mockProcess = null
 if (!process.env.MOCK_OPENAI_URL) {
-  mockProcess = spawn('node', ['scripts/mock-openai-server.mjs'], {
-    cwd: process.cwd(),
-    env: { ...process.env, MOCK_OPENAI_PORT: '8787' },
-    stdio: 'inherit',
-  })
-  await waitFor('http://127.0.0.1:8787/health')
+  let mockAlreadyUp = false
+  try {
+    const health = await fetch('http://127.0.0.1:8787/health')
+    mockAlreadyUp = health.ok
+  } catch {
+    mockAlreadyUp = false
+  }
+  if (!mockAlreadyUp) {
+    mockProcess = spawn('node', ['scripts/mock-openai-server.mjs'], {
+      cwd: process.cwd(),
+      env: { ...process.env, MOCK_OPENAI_PORT: '8787' },
+      stdio: 'inherit',
+    })
+    await waitFor('http://127.0.0.1:8787/health')
+  }
 }
 
 const browser = await chromium.launch({
@@ -77,7 +87,7 @@ await settings.getByRole('button', { name: '测试连通性' }).nth(0).click()
 await settings.getByText('LLM 连通成功').waitFor({ timeout: 10000 })
 await settings.getByRole('button', { name: '测试连通性' }).nth(1).click()
 await settings.getByText('生图服务连通成功').waitFor({ timeout: 10000 })
-await page.screenshot({ path: artifactPath('ai_model_settings.png') })
+await page.screenshot({ path: artifactPath('ai_openai_settings_ready.png') })
 await settings.getByRole('button', { name: '保存配置' }).click()
 await settings.getByText('模型配置已保存').waitFor()
 await settings.getByRole('button', { name: '关闭' }).click()
@@ -90,7 +100,7 @@ await modal.getByRole('button', { name: '生成分镜脚本' }).click()
 await page.getByRole('heading', { name: ideaTitle }).waitFor({ timeout: 15000 })
 await page.getByText('雨夜巷口，纸灯笼在风里轻轻晃动。').waitFor()
 await page.getByText('构图占位').first().waitFor()
-await page.screenshot({ path: artifactPath('ai_storyboard_generated.png') })
+await page.screenshot({ path: artifactPath('ai_openai_board_ready.png') })
 
 await page.getByRole('button', { name: '生成分镜图' }).first().click()
 await page.getByText('AI 生成').first().waitFor({ timeout: 15000 })
@@ -98,7 +108,32 @@ const preview = page.locator('article img').first()
 await preview.waitFor()
 const naturalWidth = await preview.evaluate((image) => image.naturalWidth)
 if (!naturalWidth) throw new Error('AI preview image did not render')
-await page.screenshot({ path: artifactPath('ai_shot_preview.png') })
+await page.screenshot({ path: artifactPath('ai_openai_frame_ready.png') })
+
+await page.getByRole('button', { name: '模型设置' }).click()
+await settings.waitFor()
+await settings.getByRole('button', { name: 'WaveSpeedAI' }).click()
+await settings.getByLabel('协议').selectOption('wavespeed')
+await settings.getByLabel('Base URL').nth(1).fill(wavespeedBase)
+await settings.getByLabel('Model').nth(1).fill('wavespeed-ai/z-image/turbo')
+await settings.locator('input[type="password"]').nth(1).fill('sk-walkthrough-wavespeed')
+await settings.getByRole('button', { name: '测试连通性' }).nth(1).click()
+await settings.getByText('未发起真实生图 POST').waitFor({ timeout: 10000 })
+await page.screenshot({ path: artifactPath('ai_wavespeed_settings_ready.png') })
+await settings.getByRole('button', { name: '保存配置' }).click()
+await settings.getByText('模型配置已保存').waitFor()
+await settings.getByRole('button', { name: '关闭' }).click()
+
+const firstShot = page.locator('article').first()
+await firstShot.getByRole('button', { name: '重新生成' }).click()
+await firstShot.getByText('正在生成分镜图…').waitFor({ timeout: 5000 })
+await firstShot.getByText('正在生成分镜图…').waitFor({ state: 'hidden', timeout: 20000 })
+await firstShot.getByText('已写入真实生图结果。').waitFor()
+const wavespeedPreview = firstShot.locator('img')
+await wavespeedPreview.waitFor()
+const wavespeedWidth = await wavespeedPreview.evaluate((image) => image.naturalWidth)
+if (!wavespeedWidth) throw new Error('WaveSpeed preview image did not render')
+await page.screenshot({ path: artifactPath('ai_wavespeed_frame_ready.png') })
 
 if (consoleIssues.length) {
   throw new Error(`Browser console was not clean:\n${consoleIssues.join('\n')}`)
@@ -112,7 +147,7 @@ await browser.close()
 if (mockProcess) mockProcess.kill('SIGTERM')
 
 if (!videoPath) throw new Error('Walkthrough video was not recorded')
-const demoPath = artifactPath('demo-ai-storyboard.mp4')
+const demoPath = artifactPath('demo-ai-wavespeed-async.mp4')
 const ffmpeg = spawnSync(
   'ffmpeg',
   ['-y', '-i', videoPath, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', demoPath],

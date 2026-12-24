@@ -58,6 +58,8 @@ function createPreviewPng(label) {
 }
 
 const preview = createPreviewPng('mock-ai-frame')
+const wavespeedTasks = new Map()
+const wavespeedStats = { posts: 0, lastSize: '', lastModel: '', polls: 0 }
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -148,6 +150,11 @@ const server = createServer(async (req, res) => {
     return
   }
 
+  if (req.method === 'GET' && path === '/debug/wavespeed-stats') {
+    send(res, 200, wavespeedStats)
+    return
+  }
+
   if (!auth.startsWith('Bearer ') || auth.slice(7).trim() === '' || auth.includes('invalid')) {
     unauthorized(res)
     return
@@ -176,6 +183,92 @@ const server = createServer(async (req, res) => {
     send(res, 200, {
       id: 'chatcmpl-mock',
       choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+    })
+    return
+  }
+
+  if (req.method === 'POST' && path.startsWith('/api/v3/') && !path.startsWith('/api/v3/predictions/')) {
+    const model = path.slice('/api/v3/'.length)
+    const raw = await readBody(req)
+    const body = raw ? JSON.parse(raw) : {}
+    wavespeedStats.posts += 1
+    wavespeedStats.lastSize = String(body.size || '')
+    wavespeedStats.lastModel = model
+    if (model.includes('401') || auth.includes('invalid')) {
+      send(res, 401, { code: 401, message: 'Invalid API key' })
+      return
+    }
+    if (model.includes('code')) {
+      send(res, 200, { code: 400, message: 'mock wavespeed rejected the task' })
+      return
+    }
+    if (!body.prompt) {
+      send(res, 400, { code: 400, message: 'prompt is required' })
+      return
+    }
+    if (body.size !== '1280*720') {
+      send(res, 400, { code: 400, message: `unexpected size ${body.size}` })
+      return
+    }
+    const id = `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    wavespeedTasks.set(id, { model, polls: 0 })
+    send(res, 200, {
+      code: 200,
+      message: 'success',
+      data: {
+        id,
+        status: 'created',
+        urls: { get: `http://${host}:${port}/api/v3/predictions/${id}/result` },
+      },
+    })
+    return
+  }
+
+  if (req.method === 'GET' && path.startsWith('/api/v3/predictions/') && path.endsWith('/result')) {
+    const id = path.slice('/api/v3/predictions/'.length, -'/result'.length)
+    wavespeedStats.polls += 1
+    if (id === 'connectivity-probe') {
+      send(res, 404, { code: 404, message: 'prediction not found' })
+      return
+    }
+    const task = wavespeedTasks.get(id)
+    if (!task) {
+      send(res, 404, { code: 404, message: 'prediction not found' })
+      return
+    }
+    task.polls += 1
+    if (task.model.includes('fail')) {
+      send(res, 200, {
+        code: 200,
+        message: 'success',
+        data: { id, status: 'failed', error: 'mock wavespeed render failed' },
+      })
+      return
+    }
+    if (task.model.includes('timeout')) {
+      send(res, 200, {
+        code: 200,
+        message: 'success',
+        data: { id, status: 'timeout', error: 'mock wavespeed timed out' },
+      })
+      return
+    }
+    if (task.polls === 1) {
+      send(res, 200, {
+        code: 200,
+        message: 'success',
+        data: { id, status: 'processing' },
+      })
+      return
+    }
+    send(res, 200, {
+      code: 200,
+      message: 'success',
+      data: {
+        id,
+        status: 'completed',
+        outputs: [`http://${host}:${port}/mock-image.png`],
+      },
     })
     return
   }

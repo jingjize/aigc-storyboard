@@ -9,6 +9,7 @@ import { AiUpstreamError, createChatCompletion, createImageGeneration, testEndpo
 import { parseStoryboardContent, StoryboardParseError } from './parseStoryboard'
 import { buildStoryboardMessages } from './storyboardPrompt'
 import type { AiConfigUpdate, AiProviderKind } from './types'
+import { generateWaveSpeedImage, testWaveSpeedConnectivity } from './wavespeedClient'
 
 const IDEA_TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
 
@@ -64,7 +65,10 @@ export async function handleAiTest(req: IncomingMessage, res: ServerResponse): P
         return
       }
       try {
-        const tested = await testEndpointConnectivity(endpoint, kind)
+        const tested =
+          kind === 'image' && runtime.image.provider === 'wavespeed'
+            ? await testWaveSpeedConnectivity(runtime.image)
+            : await testEndpointConnectivity(endpoint, kind)
         results[kind] = { ok: true, message: tested.message }
       } catch (error) {
         const payload = asErrorPayload(error)
@@ -155,10 +159,21 @@ export async function handleGenerateImage(req: IncomingMessage, res: ServerRespo
       sendJson(res, 400, { error: '生图需要提供 Prompt。' })
       return
     }
+    if (runtime.image.provider === 'wavespeed') {
+      const imageUrl = await generateWaveSpeedImage(runtime.image, prompt)
+      sendJson(res, 200, {
+        source: 'ai',
+        provider: 'wavespeed',
+        imageUrl,
+        sourceFormat: 'url',
+      })
+      return
+    }
     const payload = await createImageGeneration(runtime.image, prompt)
     const resolved = await resolveGeneratedImage(payload)
     sendJson(res, 200, {
       source: 'ai',
+      provider: 'openai',
       imageUrl: resolved.imageUrl,
       sourceFormat: resolved.sourceFormat,
     })

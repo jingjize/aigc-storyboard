@@ -3,18 +3,22 @@ import { dirname, resolve } from 'node:path'
 import {
   DEFAULT_IMAGE_BASE_URL,
   DEFAULT_IMAGE_MODEL,
+  DEFAULT_IMAGE_PROVIDER,
   DEFAULT_LLM_BASE_URL,
   DEFAULT_LLM_MODEL,
+  normalizeImageProvider,
   type AiConfigUpdate,
   type AiEndpointConfig,
+  type AiImageEndpointConfig,
   type AiPublicConfig,
   type AiPublicEndpoint,
+  type AiPublicImageEndpoint,
   type AiRuntimeConfig,
 } from './types'
 
 interface StoredAiConfig {
   llm?: Partial<AiEndpointConfig>
-  image?: Partial<AiEndpointConfig>
+  image?: Partial<AiImageEndpointConfig>
 }
 
 export function getAiConfigPath(): string {
@@ -33,6 +37,7 @@ function envDefaults(): AiRuntimeConfig {
       model: envValue('LLM_MODEL') || DEFAULT_LLM_MODEL,
     },
     image: {
+      provider: normalizeImageProvider(envValue('IMAGE_PROVIDER') || DEFAULT_IMAGE_PROVIDER),
       baseUrl: envValue('IMAGE_BASE_URL') || DEFAULT_IMAGE_BASE_URL,
       apiKey: envValue('IMAGE_API_KEY'),
       model: envValue('IMAGE_MODEL') || DEFAULT_IMAGE_MODEL,
@@ -62,12 +67,22 @@ function mergeEndpoint(stored: Partial<AiEndpointConfig> | undefined, fallback: 
   }
 }
 
+function mergeImageEndpoint(
+  stored: Partial<AiImageEndpointConfig> | undefined,
+  fallback: AiImageEndpointConfig,
+): AiImageEndpointConfig {
+  return {
+    ...mergeEndpoint(stored, fallback),
+    provider: stored?.provider ? normalizeImageProvider(stored.provider) : fallback.provider,
+  }
+}
+
 export function readAiRuntimeConfig(): AiRuntimeConfig {
   const defaults = envDefaults()
   const stored = readStoredConfig()
   return {
     llm: mergeEndpoint(stored.llm, defaults.llm),
-    image: mergeEndpoint(stored.image, defaults.image),
+    image: mergeImageEndpoint(stored.image, defaults.image),
   }
 }
 
@@ -89,12 +104,19 @@ function toPublicEndpoint(endpoint: AiEndpointConfig): AiPublicEndpoint {
   }
 }
 
+function toPublicImageEndpoint(endpoint: AiImageEndpointConfig): AiPublicImageEndpoint {
+  return {
+    ...toPublicEndpoint(endpoint),
+    provider: endpoint.provider,
+  }
+}
+
 export function readAiPublicConfig(): AiPublicConfig {
   const runtime = readAiRuntimeConfig()
   return {
     backend: true,
     llm: toPublicEndpoint(runtime.llm),
-    image: toPublicEndpoint(runtime.image),
+    image: toPublicImageEndpoint(runtime.image),
   }
 }
 
@@ -120,6 +142,17 @@ function applyEndpointUpdate(
   return next
 }
 
+function applyImageUpdate(
+  current: AiImageEndpointConfig,
+  stored: Partial<AiImageEndpointConfig> | undefined,
+  update: AiConfigUpdate['image'],
+): AiImageEndpointConfig {
+  return {
+    ...applyEndpointUpdate(current, stored, update),
+    provider: update?.provider ? normalizeImageProvider(update.provider) : current.provider,
+  }
+}
+
 function isMaskedPlaceholder(value: string): boolean {
   return value.includes('****')
 }
@@ -129,7 +162,7 @@ export function writeAiRuntimeConfig(update: AiConfigUpdate): AiPublicConfig {
   const stored = readStoredConfig()
   const nextStored: StoredAiConfig = {
     llm: applyEndpointUpdate(current.llm, stored.llm, update.llm),
-    image: applyEndpointUpdate(current.image, stored.image, update.image),
+    image: applyImageUpdate(current.image, stored.image, update.image),
   }
   const filePath = getAiConfigPath()
   mkdirSync(dirname(filePath), { recursive: true })
