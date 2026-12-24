@@ -1,4 +1,5 @@
 import { MOCK_IDEAS } from '../src/data/mockIdeas'
+import { enrichShotPrompts } from '../shared/ai/promptCanon'
 import { createBlankShot, createIdeaFromForm, reorderShots } from '../src/lib/generateStoryboard'
 import { toExportJson, toMarkdown } from '../src/lib/exportMarkdown'
 import { applyTemplateKeywords, applyTemplateToIdea, findTemplate, listTemplates } from '../src/lib/templates'
@@ -45,6 +46,8 @@ function publicShot(shot: Shot) {
     sceneDescription: shot.sceneDescription,
     imagePrompt: shot.imagePrompt,
     videoPrompt: shot.videoPrompt,
+    imagePromptEn: shot.imagePromptEn ?? '',
+    videoPromptEn: shot.videoPromptEn ?? '',
     subtitle: shot.subtitle,
     audio: shot.audio ?? '',
     hasPreviewImage: Boolean(shot.imageUrl),
@@ -58,6 +61,9 @@ function publicIdea(idea: Idea) {
     ...summarizeIdea(idea),
     createdAt: idea.createdAt,
     appliedTemplateKeywords: idea.appliedTemplateKeywords ?? null,
+    characterRefs: idea.characterRefs ?? [],
+    styleRef: idea.styleRef ?? null,
+    attachReferenceImages: idea.attachReferenceImages ?? null,
     shots: reorderShots(idea.shots).map(publicShot),
   }
 }
@@ -72,7 +78,7 @@ function normalizeIncomingShot(input: Partial<Shot>, order: number, template?: S
     imagePrompt = applyTemplateKeywords(imagePrompt, template.imagePromptKeywords)
     videoPrompt = applyTemplateKeywords(videoPrompt, template.videoPromptKeywords)
   }
-  return {
+  return enrichShotPrompts({
     id: typeof input.id === 'string' && input.id ? input.id : uid(),
     order,
     scale,
@@ -82,9 +88,11 @@ function normalizeIncomingShot(input: Partial<Shot>, order: number, template?: S
       typeof input.sceneDescription === 'string' && input.sceneDescription ? input.sceneDescription : blank.sceneDescription,
     imagePrompt,
     videoPrompt,
-    subtitle: typeof input.subtitle === 'string' ? input.subtitle : '',
+    imagePromptEn: typeof input.imagePromptEn === 'string' ? input.imagePromptEn : blank.imagePromptEn,
+    videoPromptEn: typeof input.videoPromptEn === 'string' ? input.videoPromptEn : blank.videoPromptEn,
+    subtitle: typeof input.subtitle === 'string' ? input.subtitle : blank.subtitle,
     audio: typeof input.audio === 'string' ? input.audio : '',
-  }
+  })
 }
 
 export function listIdeas(options: { tag?: string; query?: string } = {}) {
@@ -154,6 +162,8 @@ export function updateShot(input: {
   sceneDescription?: string
   imagePrompt?: string
   videoPrompt?: string
+  imagePromptEn?: string
+  videoPromptEn?: string
   subtitle?: string
 }) {
   const idea = requireIdea(input.ideaId)
@@ -175,6 +185,8 @@ export function updateShot(input: {
     sceneDescription: input.sceneDescription ?? current.sceneDescription,
     imagePrompt: input.imagePrompt ?? current.imagePrompt,
     videoPrompt: input.videoPrompt ?? current.videoPrompt,
+    imagePromptEn: input.imagePromptEn ?? current.imagePromptEn,
+    videoPromptEn: input.videoPromptEn ?? current.videoPromptEn,
     subtitle: input.subtitle ?? current.subtitle,
   }
 
@@ -198,6 +210,8 @@ export function addShot(input: {
   sceneDescription?: string
   imagePrompt?: string
   videoPrompt?: string
+  imagePromptEn?: string
+  videoPromptEn?: string
   subtitle?: string
 }) {
   const store = readSharedStore()

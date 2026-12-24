@@ -17,6 +17,8 @@ export interface Shot {
   sceneDescription: string
   imagePrompt: string
   videoPrompt: string
+  imagePromptEn?: string
+  videoPromptEn?: string
   subtitle: string
   audio?: string
   imageUrl?: string
@@ -58,6 +60,17 @@ export interface AppliedTemplateKeywords {
   video: string
 }
 
+export interface CharacterRef {
+  id: string
+  label: string
+  imageUrl: string
+}
+
+export interface StyleRef {
+  imageUrl: string
+  label?: string
+}
+
 export interface Idea {
   id: string
   title: string
@@ -71,9 +84,14 @@ export interface Idea {
   templateId?: string
   templateName?: string
   appliedTemplateKeywords?: AppliedTemplateKeywords
+  characterRefs?: CharacterRef[]
+  styleRef?: StyleRef | null
+  attachReferenceImages?: boolean
 }
 
 export type MainView = 'board' | 'timeline'
+
+export type PromptLanguage = 'zh' | 'en'
 
 export interface NewIdeaForm {
   title: string

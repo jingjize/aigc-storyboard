@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { composeExportPrompt, type PromptLanguage } from '../../shared/ai/promptCanon'
 import type { Shot, TemplatePreviewTint } from '../types/storyboard'
-import { fetchAiConfig, generateShotImage, uploadShotAsset } from '../lib/aiClient'
+import { fetchAiConfig, generateShotImage, uploadShotAsset, type GenerateImageReference } from '../lib/aiClient'
 import { compressImageBlob, generateMockFrame } from '../lib/imagePreview'
 import { clearShotPreview, previewStatusLabel } from '../lib/preview'
 import { CompositionPlaceholder } from './CompositionPlaceholder'
@@ -14,9 +15,26 @@ interface ShotPreviewProps {
   tags: string[]
   previewTint?: TemplatePreviewTint
   onChange: (shot: Shot) => void
+  onOpenLightbox: () => void
+  attachReferenceImages: boolean
+  referenceImages: GenerateImageReference[]
+  promptLang: PromptLanguage
 }
 
-export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags, previewTint, onChange }: ShotPreviewProps) {
+export function ShotPreview({
+  shot,
+  index,
+  ideaId,
+  ideaTitle,
+  visualStyle,
+  tags,
+  previewTint,
+  onChange,
+  onOpenLightbox,
+  attachReferenceImages,
+  referenceImages,
+  promptLang,
+}: ShotPreviewProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const shotRef = useRef(shot)
   const onChangeRef = useRef(onChange)
@@ -24,7 +42,6 @@ export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags,
   const [focused, setFocused] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [hint, setHint] = useState<string | null>(null)
-  const [lightbox, setLightbox] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -37,15 +54,6 @@ export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags,
     const timer = window.setTimeout(() => setHint(null), 3200)
     return () => window.clearTimeout(timer)
   }, [hint])
-
-  useEffect(() => {
-    if (!lightbox) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setLightbox(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [lightbox])
 
   const applyImage = useCallback(
     async (blob: Blob, source: 'upload' | 'paste') => {
@@ -130,9 +138,17 @@ export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags,
         return
       }
 
-      const generated = await generateShotImage(shotRef.current.imagePrompt, {
+      const generated = await generateShotImage(
+        composeExportPrompt('image', shotRef.current, {
+          visualStyle,
+          characterLabels: referenceImages.filter((item) => item.kind === 'character').map((item) => item.label || '').filter(Boolean),
+          styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
+        }, promptLang),
+        {
         ideaId,
         shotId: shotRef.current.id,
+        attachReferenceImages,
+        referenceImages: attachReferenceImages ? referenceImages : [],
       })
       const imageUrl = generated.imageUrl.startsWith('/api/assets/')
         ? generated.imageUrl
@@ -143,7 +159,7 @@ export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags,
         imageSource: 'ai-gen',
         imageLabel: 'AI 生成',
       })
-      setHint('已写入真实生图结果。')
+      setHint(generated.warning ? `已写入真实生图结果。${generated.warning}` : '已写入真实生图结果。')
     } catch (err) {
       const message = err instanceof Error ? err.message : '生图失败'
       setError(message)
@@ -169,7 +185,7 @@ export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags,
         <div className="relative aspect-video w-full overflow-hidden bg-[#120e0a]">
           <button
             type="button"
-            onClick={() => setLightbox(true)}
+            onClick={onOpenLightbox}
             className="block h-full w-full"
             aria-label="放大预览"
           >
@@ -273,43 +289,6 @@ export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags,
         }}
       />
 
-      {lightbox && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6"
-          onClick={() => setLightbox(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="画面预览放大"
-            className="w-full max-w-4xl overflow-hidden border border-line bg-surface"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="aspect-video bg-workspace">
-              {hasImage ? (
-                <img src={shot.imageUrl} alt={previewStatusLabel(shot)} className="h-full w-full object-contain" />
-              ) : (
-                <CompositionPlaceholder
-                  scale={shot.scale}
-                  cameraMove={shot.cameraMove}
-                  visualStyle={visualStyle}
-                  tags={tags}
-                  shotIndex={index}
-                  previewTint={previewTint}
-                />
-              )}
-            </div>
-            <div className="flex items-center justify-between px-4 py-3 text-xs text-muted">
-              <span>
-                镜头 {index + 1} · {previewStatusLabel(shot)}
-              </span>
-              <button type="button" onClick={() => setLightbox(false)} className="text-ink hover:text-accent">
-                关闭
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

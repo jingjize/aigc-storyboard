@@ -1,4 +1,5 @@
 import type { CameraMove, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
+import { enrichShotPrompts } from '../../shared/ai/promptCanon'
 import { applyTemplateKeywords } from './templates'
 
 const scales: ShotScale[] = ['远景', '中景', '特写', '全景', '近景', '远景']
@@ -33,39 +34,39 @@ function pickTemplates(form: NewIdeaForm) {
   return [
     {
       scene: `开场建立镜头：用「${form.visualStyle}」交代世界观，突出${subject}，氛围克制留白。（本地模拟生成 · 示例）`,
-      image: `establishing shot, ${look}, ${styleHint}, ${tagHint}, high detail, dramatic lighting --ar 16:9`,
-      video: `slow cinematic reveal, gentle camera move, atmospheric intro, 24fps`,
-      sub: `「${form.title}」— 开场`,
+      image: `开场建立镜头，${look}，${styleHint}，${tagHint}，高细节，戏剧光 --ar 16:9`,
+      video: `缓慢揭示世界观，镜头轻移，气氛克制，24fps`,
+      sub: `1-3s: 旁白沉稳说“${form.title}”，口型与台词同步`,
     },
     {
       scene: `情节推进：主体与环境发生互动，强调材质、光影与空间层次。（本地模拟生成 · 示例）`,
-      image: `medium shot, ${look}, ${styleHint}, interaction beat, rich textures --ar 16:9`,
-      video: `tracking or pan move, focus pull, story beat progression`,
-      sub: '情绪递进 · 第二幕',
+      image: `中景，${look}，${styleHint}，互动推进，材质丰富 --ar 16:9`,
+      video: `跟移或摇镜，焦点转换，情节继续推进`,
+      sub: '2-4s: 角色轻声说“再往前一步，事情就不一样了。”，口型与台词同步',
     },
     {
       scene: `细节特写：关键道具、表情或卖点被放大，对比度略拉高。（本地模拟生成 · 示例）`,
-      image: `close-up detail, ${look}, ${styleHint}, shallow depth of field, accent highlight --ar 16:9`,
-      video: `static or micro push-in, emphasis on hero detail, beat hold`,
-      sub: '抓住观众注意力的瞬间',
+      image: `细节特写，${look}，${styleHint}，浅景深，重点高光 --ar 16:9`,
+      video: `固定或微推，强调关键细节并停顿`,
+      sub: '1-3s: 角色低声说“就是现在。”，口型与台词同步',
     },
     {
       scene: `高潮画面：动作、情感或品牌信息集中释放，可加入粒子或光效。（本地模拟生成 · 示例）`,
-      image: `dynamic hero frame, ${look}, ${styleHint}, particles or light streaks, epic composition --ar 16:9`,
-      video: `faster motion, orbit or push, sync to imagined chorus or downbeat`,
-      sub: '高潮 · 核心信息点',
+      image: `高潮主画面，${look}，${styleHint}，粒子或光轨，史诗构图 --ar 16:9`,
+      video: `动作加快，环绕或推进，对齐情绪高点`,
+      sub: '2-5s: 角色提高声音说“我不会再退回去。”，口型与台词同步',
     },
     {
       scene: `收束转场：从高潮回落至平静，引导观众情绪落地。（本地模拟生成 · 示例）`,
-      image: `wide calm frame, ${look}, ${styleHint}, soft gradient sky or minimal backdrop --ar 16:9`,
-      video: `pull back or drift, decelerate motion, breathing room`,
-      sub: '余韵 · 过渡',
+      image: `平静全景，${look}，${styleHint}，柔和渐变或极简背景 --ar 16:9`,
+      video: `拉远或缓移，动作减速，留出呼吸感`,
+      sub: '1-3s: 无台词，仅环境音',
     },
     {
       scene: `落版：标题、口号或演职表安全区，保持平台可读性。（本地模拟生成 · 示例）`,
-      image: `end card typography, ${look}, ${styleHint}, clean layout, brand lockup --ar 16:9`,
-      video: `hold end slate 2s, subtle fade, safe margins for social crop`,
-      sub: '【完 · 可替换为真实文案】',
+      image: `落版字幕，${look}，${styleHint}，干净排版，品牌锁定 --ar 16:9`,
+      video: `落版停留，轻微淡出，保留平台安全边`,
+      sub: '1-3s: 无台词，仅环境音',
     },
   ]
 }
@@ -84,17 +85,20 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
     const videoPrompt = styleTemplate
       ? applyTemplateKeywords(template.video, styleTemplate.videoPromptKeywords)
       : template.video
-    return {
-      id: uid(),
-      order: i,
-      scale: recommended?.scale ?? scales[i % scales.length],
-      cameraMove: recommended?.cameraMove ?? moves[i % moves.length],
-      durationSec: durations[i],
-      sceneDescription: template.scene,
-      imagePrompt,
-      videoPrompt,
-      subtitle: template.sub,
-    }
+    return enrichShotPrompts(
+      {
+        id: uid(),
+        order: i,
+        scale: recommended?.scale ?? scales[i % scales.length],
+        cameraMove: recommended?.cameraMove ?? moves[i % moves.length],
+        durationSec: durations[i],
+        sceneDescription: template.scene,
+        imagePrompt,
+        videoPrompt,
+        subtitle: template.sub,
+      },
+      { visualStyle: form.visualStyle },
+    )
   })
 }
 
@@ -111,7 +115,12 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
     tags,
     visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle || '电影感写实',
     targetDurationSec: form.targetDurationSec,
-    shots: shots.map((shot, index) => ({ ...shot, order: index })),
+    shots: shots.map((shot, index) =>
+      enrichShotPrompts(
+        { ...shot, order: index },
+        { visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle },
+      ),
+    ),
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     isExample: false,
@@ -134,20 +143,31 @@ export function totalDuration(shots: Shot[]): number {
   return shots.reduce((sum, shot) => sum + shot.durationSec, 0)
 }
 
-export function createBlankShot(order: number, styleTemplate?: StyleTemplate): Shot {
+export function createBlankShot(
+  order: number,
+  styleTemplate?: StyleTemplate,
+  references?: { characterLabels?: string[]; styleLabel?: string; visualStyle?: string },
+): Shot {
   const recommended = styleTemplate?.recommendedShots[order % (styleTemplate.recommendedShots.length || 1)]
-  const imagePrompt = 'new shot, cinematic, detailed subject, dramatic lighting --ar 16:9'
-  const videoPrompt = 'static shot, gentle ambient motion, 24fps'
-  return {
-    id: uid(),
-    order,
-    scale: recommended?.scale ?? '中景',
-    cameraMove: recommended?.cameraMove ?? '固定',
-    durationSec: 5,
-    sceneDescription: '新镜头画面描述…',
-    imagePrompt: styleTemplate ? applyTemplateKeywords(imagePrompt, styleTemplate.imagePromptKeywords) : imagePrompt,
-    videoPrompt: styleTemplate ? applyTemplateKeywords(videoPrompt, styleTemplate.videoPromptKeywords) : videoPrompt,
-    subtitle: '',
-    audio: '',
-  }
+  const imagePrompt = '新镜头，电影感，主体清晰，戏剧光 --ar 16:9'
+  const videoPrompt = '固定镜头，轻微环境动态，24fps'
+  return enrichShotPrompts(
+    {
+      id: uid(),
+      order,
+      scale: recommended?.scale ?? '中景',
+      cameraMove: recommended?.cameraMove ?? '固定',
+      durationSec: 5,
+      sceneDescription: '新镜头画面描述…',
+      imagePrompt: styleTemplate ? applyTemplateKeywords(imagePrompt, styleTemplate.imagePromptKeywords) : imagePrompt,
+      videoPrompt: styleTemplate ? applyTemplateKeywords(videoPrompt, styleTemplate.videoPromptKeywords) : videoPrompt,
+      subtitle: '0-5s: 无台词，仅环境音',
+      audio: '',
+    },
+    {
+      visualStyle: references?.visualStyle || styleTemplate?.visualStyle,
+      characterLabels: references?.characterLabels,
+      styleLabel: references?.styleLabel,
+    },
+  )
 }

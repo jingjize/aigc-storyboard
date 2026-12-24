@@ -99,40 +99,48 @@ function storyboardPayload(fenced) {
           cameraMove: '推镜',
           durationSec: 6,
           sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
-          subtitle: '今晚的风，好像把旧信又吹回来了。',
+          subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
           audio: '远处雨声与低沉弦乐',
-          imagePrompt: 'rainy alley at night, paper lantern, cinematic wide shot --ar 16:9',
-          videoPrompt: 'slow push-in, rain particles, 24fps',
+          imagePrompt: '分镜画面，远景，雨夜巷口，纸灯笼在风里轻轻晃动，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
+          videoPrompt: '按镜头时长完成动作与运镜，推镜，雨夜巷口纸灯笼轻晃，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，表情与细节开始可读，镜头推镜; 2-4s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步; 4-6s: 主体完成收束动作，镜头推镜并停在结束构图',
+          imagePromptEn: 'rainy alley at night, paper lantern, cinematic wide shot --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
+          videoPromptEn: 'slow push-in, rain particles, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters and establishes the opening action, camera push-in; 2-4s: the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line; 4-6s: subject completes the closing action, camera holds the ending frame',
         },
         {
           scale: '中景',
           cameraMove: '摇镜',
           durationSec: 7,
           sceneDescription: '主角撑伞停在旧书店门口，橱窗映出暖光。',
-          subtitle: '如果门还开着，我想再问一次。',
+          subtitle: '2-6s: 女主轻声说“如果门还开着，我想再问一次。”，口型与台词同步',
           audio: '门铃声与翻书声',
-          imagePrompt: 'medium shot, person with umbrella at bookstore door, warm window light --ar 16:9',
-          videoPrompt: 'gentle pan to bookstore window, 24fps',
+          imagePrompt: '分镜画面，中景，主角撑伞停在旧书店门口，橱窗映出暖光 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
+          videoPrompt: '按镜头时长完成动作与运镜，摇镜，旧书店门口暖光橱窗，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，镜头摇镜; 2-4s: 女主轻声说“如果门还开着，我想再问一次。”，口型与台词同步; 4-6s: 主体推进核心动作，镜头保持摇镜; 6-7s: 主体完成收束动作，镜头摇镜并停在结束构图',
+          imagePromptEn: 'medium shot, person with umbrella at bookstore door, warm window light --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
+          videoPromptEn: 'gentle pan to bookstore window, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters, camera pan; 2-4s: the heroine softly says “如果门还开着，我想再问一次。”, lip sync with the spoken line; 4-6s: subject advances the action, camera continues pan; 6-7s: subject completes the closing action, camera holds the ending frame',
         },
         {
           scale: '特写',
           cameraMove: '固定',
           durationSec: 5,
           sceneDescription: '手指抚过信封上未干的墨迹。',
-          subtitle: '字还在，人却不在了。',
+          subtitle: '1-4s: 女主低声说“字还在，人却不在了。”，口型与台词同步',
           audio: '纸页摩擦的近景音效',
-          imagePrompt: 'close-up of handwritten letter, ink texture, shallow depth of field --ar 16:9',
-          videoPrompt: 'static close-up, subtle hand movement, 24fps',
+          imagePrompt: '分镜画面，特写，手指抚过信封上未干的墨迹 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
+          videoPrompt: '按镜头时长完成动作与运镜，固定，手指抚过未干墨迹，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，镜头固定; 2-4s: 女主低声说“字还在，人却不在了。”，口型与台词同步; 4-5s: 主体完成收束动作，镜头固定并停在结束构图',
+          imagePromptEn: 'close-up of handwritten letter, ink texture, shallow depth of field --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
+          videoPromptEn: 'static close-up, subtle hand movement, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters, static camera; 2-4s: the heroine softly says “字还在，人却不在了。”, lip sync with the spoken line; 4-5s: subject completes the closing action, camera holds the ending frame',
         },
         {
           scale: '全景',
           cameraMove: '拉镜',
           durationSec: 8,
           sceneDescription: '伞面抬起，巷口重新露出被雨水洗亮的石板路。',
-          subtitle: '那就从这里重新开始。',
+          subtitle: '2-7s: 女主轻声说“那就从这里重新开始。”，口型与台词同步',
           audio: '雨势渐弱，钢琴进入',
-          imagePrompt: 'wide shot, wet stone street after rain, figure walking away --ar 16:9',
-          videoPrompt: 'slow pull back, rain easing, 24fps',
+          imagePrompt: '分镜画面，全景，伞面抬起，巷口重新露出被雨水洗亮的石板路 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
+          videoPrompt: '按镜头时长完成动作与运镜，拉镜，雨后石板路，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，镜头拉镜; 2-4s: 女主轻声说“那就从这里重新开始。”，口型与台词同步; 4-6s: 主体推进核心动作，镜头保持拉镜; 6-8s: 主体完成收束动作，镜头拉镜并停在结束构图',
+          imagePromptEn: 'wide shot, wet stone street after rain, figure walking away --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
+          videoPromptEn: 'slow pull back, rain easing, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters, camera pull back; 2-4s: the heroine softly says “那就从这里重新开始。”, lip sync with the spoken line; 4-6s: subject advances the action, camera continues pull back; 6-8s: subject completes the closing action, camera holds the ending frame',
         },
       ],
     },
@@ -234,6 +242,16 @@ const server = createServer(async (req, res) => {
           })}`,
         })
         return
+      }
+      if (/\/edit$/i.test(model)) {
+        if (!Array.isArray(body.images) || body.images.length < 1) {
+          send(res, 400, { code: 400, message: 'seedream edit requires images' })
+          return
+        }
+        if (body.images.some((item) => typeof item !== 'string' || !(item.startsWith('data:image/') || item.startsWith('https://')))) {
+          send(res, 400, { code: 400, message: 'seedream edit images must be data URLs or https URLs' })
+          return
+        }
       }
     } else if (body.size !== '1280*720') {
       send(res, 400, { code: 400, message: `unexpected size ${body.size}` })

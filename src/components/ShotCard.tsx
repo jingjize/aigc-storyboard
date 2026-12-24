@@ -1,4 +1,11 @@
 import { useState } from 'react'
+import {
+  applyDisplayedPrompt,
+  composeExportPrompt,
+  enrichShotPrompts,
+  getDisplayedPrompt,
+  type PromptLanguage,
+} from '../../shared/ai/promptCanon'
 import type { CameraMove, Shot, ShotScale, TemplatePreviewTint } from '../types/storyboard'
 import { ShotPreview } from './ShotPreview'
 
@@ -18,9 +25,17 @@ interface ShotCardProps {
   onMoveUp: () => void
   onMoveDown: () => void
   onDelete: () => void
+  onPrevShot: () => void
+  onNextShot: () => void
+  onOpenLightbox: () => void
   canMoveUp: boolean
   canMoveDown: boolean
   canDelete: boolean
+  canPrevShot: boolean
+  canNextShot: boolean
+  attachReferenceImages: boolean
+  referenceImages: Array<{ kind: 'character' | 'style'; label?: string; imageUrl: string }>
+  promptLang: PromptLanguage
 }
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -66,11 +81,25 @@ export function ShotCard({
   onMoveUp,
   onMoveDown,
   onDelete,
+  onPrevShot,
+  onNextShot,
+  onOpenLightbox,
   canMoveUp,
   canMoveDown,
   canDelete,
+  canPrevShot,
+  canNextShot,
+  attachReferenceImages,
+  referenceImages,
+  promptLang,
 }: ShotCardProps) {
   const patch = (partial: Partial<Shot>) => onChange({ ...shot, ...partial })
+  const promptContext = {
+    visualStyle,
+    characterLabels: referenceImages.filter((item) => item.kind === 'character').map((item) => item.label || '').filter(Boolean),
+    styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
+  }
+  const syncPrompts = () => onChange(enrichShotPrompts(shot, promptContext))
 
   return (
     <article
@@ -85,6 +114,22 @@ export function ShotCard({
             {index + 1}
           </span>
           <span className="text-sm font-medium text-ink">镜头 {index + 1}</span>
+          <button
+            type="button"
+            disabled={!canPrevShot}
+            onClick={onPrevShot}
+            className="border border-line px-2 py-1 text-xs text-accent hover:border-accent disabled:opacity-30"
+          >
+            上一镜
+          </button>
+          <button
+            type="button"
+            disabled={!canNextShot}
+            onClick={onNextShot}
+            className="border border-line px-2 py-1 text-xs text-accent hover:border-accent disabled:opacity-30"
+          >
+            下一镜
+          </button>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -124,6 +169,10 @@ export function ShotCard({
           tags={tags}
           previewTint={previewTint}
           onChange={onChange}
+          onOpenLightbox={onOpenLightbox}
+          attachReferenceImages={attachReferenceImages}
+          referenceImages={referenceImages}
+          promptLang={promptLang}
         />
         <div className="min-w-0 flex-1">
       <div className="grid gap-3 sm:grid-cols-3">
@@ -180,21 +229,34 @@ export function ShotCard({
         />
       </label>
 
+      <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+        <span>当前提示词语言：{promptLang === 'zh' ? '中文' : 'EN'}</span>
+        <button
+          type="button"
+          onClick={syncPrompts}
+          className="border border-line px-2 py-1 text-[10px] text-accent hover:border-accent"
+        >
+          同步参考与时间段
+        </button>
+      </div>
       <PromptField
-        label="AI 生图 Prompt"
-        value={shot.imagePrompt}
-        onChange={(value) => patch({ imagePrompt: value })}
+        label={`AI 生图 Prompt（${promptLang === 'zh' ? '中文' : 'EN'}）`}
+        value={getDisplayedPrompt(shot, 'image', promptLang)}
+        onChange={(value) => onChange(applyDisplayedPrompt(shot, 'image', promptLang, value))}
+        copyText={composeExportPrompt('image', shot, promptContext, promptLang)}
         copyLabel="生图 Prompt"
       />
       <PromptField
-        label="AI 生视频 Prompt"
-        value={shot.videoPrompt}
-        onChange={(value) => patch({ videoPrompt: value })}
+        label={`AI 生视频 Prompt（${promptLang === 'zh' ? '中文' : 'EN'}）`}
+        value={getDisplayedPrompt(shot, 'video', promptLang)}
+        onChange={(value) => onChange(applyDisplayedPrompt(shot, 'video', promptLang, value))}
+        copyText={composeExportPrompt('video', shot, promptContext, promptLang)}
         copyLabel="生视频 Prompt"
+        rows={5}
       />
 
       <label className="mt-3 block text-xs text-muted">
-        旁白 / 字幕
+        旁白 / 台词
         <textarea
           rows={2}
           value={shot.subtitle}
@@ -222,21 +284,25 @@ function PromptField({
   label,
   value,
   onChange,
+  copyText,
   copyLabel,
+  rows = 3,
 }: {
   label: string
   value: string
   onChange: (value: string) => void
+  copyText: string
   copyLabel: string
+  rows?: number
 }) {
   return (
     <label className="mt-3 block text-xs text-muted">
       <span className="flex items-center justify-between gap-2">
         {label}
-        <CopyButton text={value} label={copyLabel} />
+        <CopyButton text={copyText} label={copyLabel} />
       </span>
       <textarea
-        rows={2}
+        rows={rows}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className="mt-1 w-full border border-line px-3 py-2 font-mono text-xs leading-relaxed text-ink focus:border-accent focus:outline-none"

@@ -26,6 +26,7 @@ npm run dev
 - 分镜生成：`POST {baseUrl}/chat/completions`
 - 分镜生图（默认）：`POST {baseUrl}/images/generations`
 - 分镜生图（WaveSpeedAI v3）：`POST {baseUrl}/{model}` 提交任务，再轮询 `predictions/{id}/result`
+- 分镜生图（Seedream 5.5 参考图）：勾选附带参考图时改走 `POST {baseUrl}/bytedance/seedream-v5.5/edit`
 
 浏览器不直接持有 Key。开发服务器提供同源代理：
 
@@ -40,9 +41,9 @@ npm run dev
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`
 - `IMAGE_PROVIDER`（`openai` 或 `wavespeed`） / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL`
 
-新建点子时：已配置 LLM 则生成真实结构化分镜脚本，**不会自动全量生图**。在分镜卡片 16:9 预览框中按需点击「生成分镜图」。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url` 或 `b64_json`，由服务端拉取/解码后写入 `.storyboard-assets/`，并返回 `/api/assets/...`，避免把高清图塞进 JSON 与 `localStorage`。手动上传或粘贴参考图在开发模式下也会先落盘；静态无后端时继续回退 Base64，保证离线可用。
+新建点子时：已配置 LLM 则生成真实结构化分镜脚本，**不会自动全量生图**。在分镜卡片 16:9 预览框中按需点击「生成分镜图」，生图接口使用当前显示语言的有效提示词。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url` 或 `b64_json`，由服务端拉取/解码后写入 `.storyboard-assets/`，并返回 `/api/assets/...`，避免把高清图塞进 JSON 与 `localStorage`。手动上传或粘贴参考图在开发模式下也会先落盘；静态无后端时继续回退 Base64，保证离线可用。
 
-选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`。`wavespeed-ai/z-image/turbo` 等模型提交 `{ prompt, size: "1280*720" }` 以适配 16:9 预览框。`bytedance/seedream-v5.5`（以及同类 `bytedance/seedream-v5*`）提交 `{ prompt, aspect_ratio: "16:9", resolution: "1k", output_format: "png" }`，不传 `size`。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试，完成后由服务端拉取并写入 `.storyboard-assets/`。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
+选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`。`wavespeed-ai/z-image/turbo` 等模型提交 `{ prompt, size: "1280*720" }` 以适配 16:9 预览框。`bytedance/seedream-v5.5`（以及同类 `bytedance/seedream-v5*`）提交 `{ prompt, aspect_ratio: "16:9", resolution: "1k", output_format: "png" }`，不传 `size`。若当前点子配置了人物/风格参考图且勾选「生图时附带参考图」，Seedream 5.5 / 5.0 Pro 会改请求 `POST {baseUrl}/bytedance/seedream-v5.5/edit`（模型已以 `/edit` 结尾则不重复拼接），并把本地 `/api/assets/...` 参考图转成 data URL 放入 `images`，同时显式传 `aspect_ratio: "16:9"`。未配置参考图或未勾选附带时，仍走纯文生图。OpenAI 兼容生图和 `z-image/turbo` 不支持参考图输入，会继续纯文生图并提示切换 Seedream 5.5。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试，完成后由服务端拉取并写入 `.storyboard-assets/`。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
 
 未配置 Key、或静态打包没有上述代理时，分镜与示意帧继续走原来的本地模拟逻辑，不影响离线编辑、`.storyboard-data.json` 同步和 stdio MCP Server。
 
@@ -87,7 +88,7 @@ npm run build:mcp
 npm run test:mcp
 ```
 
-AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、`b64_json` / `url` 生图落盘、`POST /api/assets` 上传、旧 Base64 自动迁移、路径穿越拒绝、只保存 LLM 或只保存生图时另一侧配置与 Key 完整保留、WaveSpeedAI v3 异步轮询、Seedream 5.5 的 `aspect_ratio` 请求体、401/500 报错和未配置回退）：
+AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、中英双语分镜 Prompt、精确台词与 `0-Xs` 时间段、`b64_json` / `url` 生图落盘、`POST /api/assets` 上传、旧 Base64 自动迁移、路径穿越拒绝、只保存 LLM 或只保存生图时另一侧配置与 Key 完整保留、WaveSpeedAI v3 异步轮询、Seedream 5.5 的 `aspect_ratio` 请求体、Seedream 5.5 带本地参考图走 `/edit`、401/500 报错和未配置回退）：
 
 ```bash
 npm run test:ai
@@ -124,7 +125,9 @@ npm run preview
 - 左侧灵感库：标签筛选、关键词搜索、三条完整中文示例点子
 - 新建点子：可先选风格模板；已配置 LLM 时生成真实分镜脚本，否则本地模拟 4–6 镜（不自动全量生图）
 - 模板库：内置赛璐珞卡通动画、3D 写实、毛绒玩偶、Live2D、水彩绘本、赛博霓虹 MV，可套用到当前点子或保存自定义模板；套用时用 `【模板风格】…【/模板风格】` 原地替换 Prompt 关键词
-- 分镜画板：16:9 画面预览、景别、运镜、时长、画面、生图/生视频 Prompt、字幕、音效/BGM
+- 分镜画板：16:9 画面预览、景别、运镜、时长、画面、生图/生视频 Prompt、旁白/台词、音效/BGM；镜头卡片可上一镜/下一镜跳转，点击预览图打开灯箱后可用按钮或 ← / → 连续翻看
+- 视频提示词规范：每个镜头默认显示中文 `imagePrompt` / `videoPrompt`，并保存对应英文 `imagePromptEn` / `videoPromptEn`。画板顶部可一键切换「中文 / EN」。提示词需写明人物参考、画风参考，以及 `0-2s / 2-4s` 这类覆盖完整时长的动作脚本；有台词时写清谁说话、精确原话、时间段和口型提示，无台词镜头标注「无台词，仅环境音」。复制按钮按当前语言导出可直接粘贴到视频模型的文本；「同步参考与时间段」只补缺失说明，不覆盖已有内容
+- 参考图设定：每个点子可保存最多 8 张人物参考图和 1 张画面风格参考图，开发模式独立落盘；勾选后 Seedream 5.5 生图会带入参考图
 - 画面预览：构图占位、本地上传/粘贴参考图、按需真实生图或本地模拟示意帧
 - 时间轴预览：固定行高缩略图条按时长比例展示节奏，列表行展示画面描述、旁白/音效摘要与起止时间，点击跳转镜头
 - 导出：Markdown 分镜表与精简 JSON 下载

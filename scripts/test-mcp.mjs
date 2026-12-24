@@ -78,6 +78,12 @@ if (created.idea.templateId !== 'live2d') throw new Error('create_idea did not a
 if (!created.idea.shots[0].imagePrompt.includes('【模板风格】')) {
   throw new Error('create_idea shots missing template keyword markers')
 }
+if (!created.idea.shots[0].imagePrompt.includes('人物外观严格参考') || !created.idea.shots[0].videoPrompt.includes('0-')) {
+  throw new Error('create_idea shots missing Chinese prompt canon')
+}
+if (!created.idea.shots[0].imagePromptEn || !created.idea.shots[0].videoPromptEn) {
+  throw new Error('create_idea shots missing English prompt fields')
+}
 
 const added = parseTool(
   await client.callTool({

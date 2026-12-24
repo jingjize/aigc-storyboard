@@ -40,6 +40,8 @@ export function normalizeShot(shot: Shot): Shot {
       : undefined
   return {
     ...shot,
+    imagePromptEn: typeof shot.imagePromptEn === 'string' && shot.imagePromptEn.trim() ? shot.imagePromptEn : undefined,
+    videoPromptEn: typeof shot.videoPromptEn === 'string' && shot.videoPromptEn.trim() ? shot.videoPromptEn : undefined,
     audio: typeof shot.audio === 'string' && shot.audio.trim() ? shot.audio : undefined,
     imageUrl,
     imageSource: imageUrl ? imageSource : undefined,

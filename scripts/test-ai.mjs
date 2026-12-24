@@ -148,6 +148,10 @@ try {
     { targetDurationSec: 20, visualStyle: '水彩' },
   )
   assert(parsed[0].scale === '特写' && parsed[0].audio === '风铃', 'markdown fence parse failed')
+  assert(String(parsed[0].imagePrompt).includes('人物外观严格参考'), 'parsed imagePrompt should default to Chinese canon')
+  assert(String(parsed[0].imagePromptEn || '').includes('character reference'), 'parsed imagePromptEn missing')
+  assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(parsed[0].videoPrompt)), 'parsed videoPrompt missing timed action')
+  assert(String(parsed[0].subtitle).includes('无台词') || /[“"].+[”"]/.test(String(parsed[0].subtitle)), 'parsed subtitle missing precise dialogue canon')
 
   const emptyConfig = await jsonFetch('/api/ai/config')
   assert(emptyConfig.payload.llm.apiKeySet === false, 'GET /api/ai/config should not invent a key')
@@ -245,6 +249,33 @@ try {
   assert(storyboard.payload.shots.length >= 4, 'storyboard should contain shots')
   assert(storyboard.payload.shots[0].sceneDescription.includes('雨夜'), 'storyboard content mismatch')
   assert(storyboard.payload.shots[0].imagePrompt.includes('【模板风格】'), 'template keywords missing')
+  for (const shot of storyboard.payload.shots) {
+    assert(/[\u4e00-\u9fff]/.test(String(shot.imagePrompt)), `imagePrompt should default to Chinese: ${shot.imagePrompt}`)
+    assert(String(shot.imagePrompt).includes('人物外观严格参考'), `imagePrompt missing character reference: ${shot.imagePrompt}`)
+    assert(String(shot.imagePrompt).includes('画风参考图'), `imagePrompt missing style reference: ${shot.imagePrompt}`)
+    assert(String(shot.videoPrompt).includes('人物外观严格参考'), `videoPrompt missing character reference: ${shot.videoPrompt}`)
+    assert(String(shot.videoPrompt).includes('画风参考图'), `videoPrompt missing style reference: ${shot.videoPrompt}`)
+    assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(shot.videoPrompt)), `videoPrompt missing timed action start: ${shot.videoPrompt}`)
+    assert(
+      new RegExp(`(?:^|[;\\s-])${shot.durationSec}s\\s*:`).test(String(shot.videoPrompt)),
+      `videoPrompt missing timed action end ${shot.durationSec}s: ${shot.videoPrompt}`,
+    )
+    assert(
+      String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /\d+\s*-\s*\d+s/.test(String(shot.subtitle))),
+      `subtitle missing precise dialogue: ${shot.subtitle}`,
+    )
+    assert(
+      String(shot.videoPrompt).includes('无台词') || (/[“"].+[”"]/.test(String(shot.videoPrompt)) && /(说|口型)/.test(String(shot.videoPrompt))),
+      `videoPrompt missing precise dialogue: ${shot.videoPrompt}`,
+    )
+    assert(String(shot.imagePromptEn || '').includes('character reference'), `imagePromptEn missing: ${shot.imagePromptEn}`)
+    assert(String(shot.videoPromptEn || '').includes('style reference'), `videoPromptEn missing style reference: ${shot.videoPromptEn}`)
+    assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(shot.videoPromptEn || '')), `videoPromptEn missing timed action: ${shot.videoPromptEn}`)
+    assert(
+      new RegExp(`(?:^|[;\\s-])${shot.durationSec}s\\s*:`).test(String(shot.videoPromptEn || '')),
+      `videoPromptEn missing timed action end ${shot.durationSec}s: ${shot.videoPromptEn}`,
+    )
+  }
 
   const imageB64 = await jsonFetch('/api/ai/generate-image', {
     method: 'POST',
@@ -362,6 +393,73 @@ try {
   assert(statsAfterSeedream.lastBody?.output_format === 'png', 'Seedream request should send output_format png')
   assert(!Object.prototype.hasOwnProperty.call(statsAfterSeedream.lastBody || {}, 'size'), 'Seedream request must not include size')
   assert(statsAfterSeedream.polls >= 4, 'Seedream client should poll through processing to completed')
+
+  const characterAsset = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'idea-seedream-edit', shotId: 'char-hero', dataUrl: TINY_PNG }),
+  })
+  const styleAsset = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'idea-seedream-edit', shotId: 'style-ref', dataUrl: TINY_PNG }),
+  })
+  assert(characterAsset.response.ok && String(characterAsset.payload.imageUrl).startsWith('/api/assets/'), 'character ref upload failed')
+  assert(styleAsset.response.ok && String(styleAsset.payload.imageUrl).startsWith('/api/assets/'), 'style ref upload failed')
+
+  const seedreamEdit = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt: 'watercolor alley --ar 16:9',
+      ideaId: 'idea-seedream-edit',
+      shotId: 'shot-seedream-edit',
+      attachReferenceImages: true,
+      referenceImages: [
+        { kind: 'character', label: '阿宁', imageUrl: characterAsset.payload.imageUrl },
+        { kind: 'style', label: '水彩夜景', imageUrl: styleAsset.payload.imageUrl },
+      ],
+    }),
+  })
+  assert(seedreamEdit.response.ok, `Seedream edit generation failed: ${JSON.stringify(seedreamEdit.payload)}`)
+  await assertPersistedAsset(seedreamEdit.payload.imageUrl, 'Seedream 5.5 edit')
+  const statsAfterSeedreamEdit = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
+  assert(
+    statsAfterSeedreamEdit.lastPath === '/api/v3/bytedance/seedream-v5.5/edit',
+    `Seedream edit path mismatch: ${statsAfterSeedreamEdit.lastPath}`,
+  )
+  assert(Array.isArray(statsAfterSeedreamEdit.lastBody?.images), 'Seedream edit should send images array')
+  assert(statsAfterSeedreamEdit.lastBody.images.length === 2, 'Seedream edit should send character and style refs')
+  assert(
+    statsAfterSeedreamEdit.lastBody.images.every((item) => typeof item === 'string' && item.startsWith('data:image/')),
+    'Seedream edit images should be encoded data URLs',
+  )
+  assert(statsAfterSeedreamEdit.lastBody?.aspect_ratio === '16:9', 'Seedream edit should send aspect_ratio 16:9')
+  assert(statsAfterSeedreamEdit.lastBody?.resolution === '1k', 'Seedream edit should send resolution 1k')
+  assert(statsAfterSeedreamEdit.lastBody?.output_format === 'png', 'Seedream edit should send output_format png')
+  assert(!Object.prototype.hasOwnProperty.call(statsAfterSeedreamEdit.lastBody || {}, 'size'), 'Seedream edit must not include size')
+  assert(String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('阿宁'), 'Seedream edit prompt should mention character ref')
+  assert(String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('水彩夜景'), 'Seedream edit prompt should mention style ref')
+  assert(
+    String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('人物外观严格参考人物参考图'),
+    'Seedream edit prompt should use strict character reference wording',
+  )
+  assert(
+    String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('画面风格与色调严格参考画风参考图'),
+    'Seedream edit prompt should use strict style reference wording',
+  )
+
+  const seedreamPlainAgain = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'plain seedream again', ideaId: 'idea-seedream', shotId: 'shot-seedream-plain' }),
+  })
+  assert(seedreamPlainAgain.response.ok, `Seedream plain generation failed: ${JSON.stringify(seedreamPlainAgain.payload)}`)
+  const statsAfterSeedreamPlain = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
+  assert(
+    statsAfterSeedreamPlain.lastPath === '/api/v3/bytedance/seedream-v5.5',
+    `Seedream without refs should stay on text-to-image path: ${statsAfterSeedreamPlain.lastPath}`,
+  )
 
   await jsonFetch('/api/ai/config', {
     method: 'PUT',

@@ -155,26 +155,69 @@ export function resolveAssetRequestPath(urlPath: string): { filePath: string; mi
   return { filePath, mime }
 }
 
+function migrateBitmapUrl(imageUrl: string, ideaId: string, assetId: string): string | null {
+  if (!imageUrl.startsWith('data:image/')) return null
+  if (imageUrl.startsWith('data:image/svg')) return null
+  const decoded = decodeBitmapDataUrl(imageUrl)
+  if (!decoded) return null
+  return saveAssetBuffer({
+    ideaId,
+    shotId: assetId,
+    buffer: decoded.buffer,
+    mime: decoded.mime,
+  }).publicPath
+}
+
+export function imageUrlToWaveSpeedInput(imageUrl: string): string {
+  const trimmed = imageUrl.trim()
+  if (!trimmed) {
+    throw new Error('参考图地址为空。')
+  }
+  if (trimmed.startsWith('data:image/') || trimmed.startsWith('https://')) {
+    return trimmed
+  }
+  if (trimmed.startsWith('/api/assets/')) {
+    const resolved = resolveAssetRequestPath(trimmed)
+    if ('error' in resolved) {
+      throw new Error(resolved.error)
+    }
+    const bytes = readFileSync(resolved.filePath)
+    return `data:${resolved.mime};base64,${bytes.toString('base64')}`
+  }
+  throw new Error(`无法读取参考图：${trimmed}`)
+}
+
 export function migrateStoreAssets(store: StoryboardStore): { store: StoryboardStore; changed: boolean } {
   let changed = false
-  const ideas = store.ideas.map((idea) => ({
-    ...idea,
-    shots: idea.shots.map((shot) => {
+  const ideas = store.ideas.map((idea) => {
+    const shots = idea.shots.map((shot) => {
       const imageUrl = typeof shot.imageUrl === 'string' ? shot.imageUrl : ''
-      if (!imageUrl.startsWith('data:image/')) return shot
-      if (imageUrl.startsWith('data:image/svg')) return shot
-      const decoded = decodeBitmapDataUrl(imageUrl)
-      if (!decoded) return shot
-      const saved = saveAssetBuffer({
-        ideaId: idea.id,
-        shotId: shot.id,
-        buffer: decoded.buffer,
-        mime: decoded.mime,
-      })
+      const migrated = migrateBitmapUrl(imageUrl, idea.id, shot.id)
+      if (!migrated) return shot
       changed = true
-      return { ...shot, imageUrl: saved.publicPath }
-    }),
-  }))
+      return { ...shot, imageUrl: migrated }
+    })
+
+    const characterRefs = Array.isArray(idea.characterRefs)
+      ? idea.characterRefs.map((ref) => {
+          const migrated = migrateBitmapUrl(ref.imageUrl, idea.id, `char-${ref.id}`)
+          if (!migrated) return ref
+          changed = true
+          return { ...ref, imageUrl: migrated }
+        })
+      : idea.characterRefs
+
+    let styleRef = idea.styleRef
+    if (styleRef?.imageUrl) {
+      const migrated = migrateBitmapUrl(styleRef.imageUrl, idea.id, 'style-ref')
+      if (migrated) {
+        changed = true
+        styleRef = { ...styleRef, imageUrl: migrated }
+      }
+    }
+
+    return { ...idea, shots, characterRefs, styleRef }
+  })
 
   return {
     store: changed ? { ...store, ideas } : store,

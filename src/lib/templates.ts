@@ -55,6 +55,12 @@ export function applyTemplateToIdea(
         cameraMove: options.refreshShots && recommended ? recommended.cameraMove : shot.cameraMove,
         imagePrompt: applyTemplateKeywords(shot.imagePrompt, template.imagePromptKeywords, previous?.image),
         videoPrompt: applyTemplateKeywords(shot.videoPrompt, template.videoPromptKeywords, previous?.video),
+        imagePromptEn: shot.imagePromptEn
+          ? applyTemplateKeywords(shot.imagePromptEn, template.imagePromptKeywords, previous?.image)
+          : shot.imagePromptEn,
+        videoPromptEn: shot.videoPromptEn
+          ? applyTemplateKeywords(shot.videoPromptEn, template.videoPromptKeywords, previous?.video)
+          : shot.videoPromptEn,
       }
     }),
   }
@@ -88,5 +94,11 @@ export function applyTemplateToBlankShot(shot: Shot, template: StyleTemplate): S
     ...shot,
     imagePrompt: applyTemplateKeywords(shot.imagePrompt, template.imagePromptKeywords),
     videoPrompt: applyTemplateKeywords(shot.videoPrompt, template.videoPromptKeywords),
+    imagePromptEn: shot.imagePromptEn
+      ? applyTemplateKeywords(shot.imagePromptEn, template.imagePromptKeywords)
+      : shot.imagePromptEn,
+    videoPromptEn: shot.videoPromptEn
+      ? applyTemplateKeywords(shot.videoPromptEn, template.videoPromptKeywords)
+      : shot.videoPromptEn,
   }
 }

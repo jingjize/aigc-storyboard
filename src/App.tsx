@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { IdeaSidebar } from './components/IdeaSidebar'
 import { ShotCard } from './components/ShotCard'
+import { ShotLightbox } from './components/ShotLightbox'
+import { ReferencePanel } from './components/ReferencePanel'
 import { TimelineView } from './components/TimelineView'
 import { scrollToShot } from './lib/scroll'
 import { NewIdeaModal } from './components/NewIdeaModal'
@@ -24,9 +26,20 @@ import {
   saveSelectedId,
   syncSharedStore,
 } from './lib/storage'
+import { collectIdeaReferenceImages, shouldAttachReferenceImages } from './lib/referenceImages'
 import { touchIdea } from './lib/storeNormalize'
 import { applyTemplateToIdea, createCustomTemplateFromIdea, findTemplate } from './lib/templates'
-import type { Idea, IdeaFilterTag, MainView, NewIdeaForm, Shot, StyleTemplate } from './types/storyboard'
+import type { Idea, IdeaFilterTag, MainView, NewIdeaForm, PromptLanguage, Shot, StyleTemplate } from './types/storyboard'
+
+const PROMPT_LANG_KEY = 'aigc-storyboard-prompt-lang-v1'
+
+function loadPromptLang(): PromptLanguage {
+  try {
+    return localStorage.getItem(PROMPT_LANG_KEY) === 'en' ? 'en' : 'zh'
+  } catch {
+    return 'zh'
+  }
+}
 
 export default function App() {
   const [ideas, setIdeas] = useState<Idea[]>(() => loadIdeas())
@@ -35,7 +48,9 @@ export default function App() {
   const [filterTag, setFilterTag] = useState<IdeaFilterTag>('全部')
   const [search, setSearch] = useState('')
   const [mainView, setMainView] = useState<MainView>('board')
+  const [promptLang, setPromptLang] = useState<PromptLanguage>(() => loadPromptLang())
   const [highlightedShotId, setHighlightedShotId] = useState<string | null>(null)
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [newModalOpen, setNewModalOpen] = useState(false)
   const [newIdeaTemplateId, setNewIdeaTemplateId] = useState<string | undefined>(undefined)
   const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false)
@@ -171,7 +186,14 @@ export default function App() {
     const shots = reorderShots(selected.shots)
     updateIdea(selected.id, (idea) => ({
       ...idea,
-      shots: [...shots, createBlankShot(shots.length, selectedTemplate)],
+      shots: [
+        ...shots,
+        createBlankShot(shots.length, selectedTemplate, {
+          visualStyle: selected.visualStyle,
+          characterLabels: selected.characterRefs?.map((item) => item.label),
+          styleLabel: selected.styleRef?.label,
+        }),
+      ],
     }))
   }
 
@@ -201,6 +223,15 @@ export default function App() {
     setHighlightedShotId(shotId)
     setMainView('board')
     window.requestAnimationFrame(() => scrollToShot(shotId))
+    window.setTimeout(() => {
+      setHighlightedShotId((current) => (current === shotId ? null : current))
+    }, 1600)
+  }
+
+  const jumpToShotIndex = (index: number) => {
+    const shot = sortedShots[index]
+    if (!shot) return
+    jumpToShot(shot.id)
   }
 
   const sortedShots = selected ? reorderShots(selected.shots) : []
@@ -235,6 +266,32 @@ export default function App() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex border border-line bg-[#fffaf2] p-0.5" role="group" aria-label="提示词语言">
+              <button
+                type="button"
+                onClick={() => {
+                  setPromptLang('zh')
+                  localStorage.setItem(PROMPT_LANG_KEY, 'zh')
+                }}
+                className={`px-3 py-1.5 text-xs transition ${
+                  promptLang === 'zh' ? 'bg-accent text-[#fff8ef]' : 'text-muted hover:text-ink'
+                }`}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPromptLang('en')
+                  localStorage.setItem(PROMPT_LANG_KEY, 'en')
+                }}
+                className={`px-3 py-1.5 text-xs transition ${
+                  promptLang === 'en' ? 'bg-accent text-[#fff8ef]' : 'text-muted hover:text-ink'
+                }`}
+              >
+                EN
+              </button>
+            </div>
             <div className="flex border border-line bg-[#fffaf2] p-0.5">
               <button
                 type="button"
@@ -307,6 +364,10 @@ export default function App() {
               <div className="border border-line bg-surface p-4">
                 <IdeaMeta idea={selected} onOpenTemplates={() => setTemplateLibraryOpen(true)} />
               </div>
+              <ReferencePanel
+                idea={selected}
+                onChange={(updater) => updateIdea(selected.id, updater)}
+              />
               {sortedShots.map((shot, index) => (
                 <ShotCard
                   key={shot.id}
@@ -318,13 +379,21 @@ export default function App() {
                   visualStyle={selected.visualStyle}
                   tags={selected.tags}
                   previewTint={selectedTemplate?.previewTint}
+                  attachReferenceImages={shouldAttachReferenceImages(selected)}
+                  referenceImages={collectIdeaReferenceImages(selected)}
+                  promptLang={promptLang}
                   onChange={(next) => updateShot(shot.id, next)}
                   onMoveUp={() => moveShot(shot.id, -1)}
                   onMoveDown={() => moveShot(shot.id, 1)}
                   onDelete={() => deleteShot(shot.id)}
+                  onPrevShot={() => jumpToShotIndex(index - 1)}
+                  onNextShot={() => jumpToShotIndex(index + 1)}
+                  onOpenLightbox={() => setLightboxIndex(index)}
                   canMoveUp={index > 0}
                   canMoveDown={index < sortedShots.length - 1}
                   canDelete={sortedShots.length > 1}
+                  canPrevShot={index > 0}
+                  canNextShot={index < sortedShots.length - 1}
                 />
               ))}
               <button
@@ -396,6 +465,21 @@ export default function App() {
         idea={selected}
         onClose={() => setExportOpen(false)}
       />
+      {selected && lightboxIndex !== null && (
+        <ShotLightbox
+          shots={sortedShots}
+          index={lightboxIndex}
+          visualStyle={selected.visualStyle}
+          tags={selected.tags}
+          previewTint={selectedTemplate?.previewTint}
+          onClose={() => setLightboxIndex(null)}
+          onChangeIndex={(next) => {
+            setLightboxIndex(next)
+            const shot = sortedShots[next]
+            if (shot) jumpToShot(shot.id)
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -152,19 +152,44 @@ export async function generateIdeaWithAiFallback(
   }
 }
 
+export interface GenerateImageReference {
+  kind: 'character' | 'style'
+  label?: string
+  imageUrl: string
+}
+
 export async function generateShotImage(
   prompt: string,
-  ids: { ideaId?: string; shotId?: string } = {},
-): Promise<{ imageUrl: string; sourceFormat: 'b64_json' | 'url' }> {
+  ids: {
+    ideaId?: string
+    shotId?: string
+    attachReferenceImages?: boolean
+    referenceImages?: GenerateImageReference[]
+  } = {},
+): Promise<{ imageUrl: string; sourceFormat: 'b64_json' | 'url'; warning?: string }> {
   const response = await fetch('/api/ai/generate-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, ideaId: ids.ideaId, shotId: ids.shotId }),
+    body: JSON.stringify({
+      prompt,
+      ideaId: ids.ideaId,
+      shotId: ids.shotId,
+      attachReferenceImages: ids.attachReferenceImages,
+      referenceImages: ids.referenceImages,
+    }),
   })
   if (!response.ok) throw await readError(response)
-  const payload = (await response.json()) as { imageUrl?: string; sourceFormat?: 'b64_json' | 'url' }
+  const payload = (await response.json()) as {
+    imageUrl?: string
+    sourceFormat?: 'b64_json' | 'url'
+    warning?: string
+  }
   if (!payload.imageUrl) throw new AiClientError('生图接口未返回图片。')
-  return { imageUrl: payload.imageUrl, sourceFormat: payload.sourceFormat ?? 'b64_json' }
+  return {
+    imageUrl: payload.imageUrl,
+    sourceFormat: payload.sourceFormat ?? 'b64_json',
+    warning: typeof payload.warning === 'string' ? payload.warning : undefined,
+  }
 }
 
 export async function uploadShotAsset(options: {

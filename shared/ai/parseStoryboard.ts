@@ -1,6 +1,7 @@
 import type { CameraMove, Shot, ShotScale, StyleTemplate } from '../../src/types/storyboard'
 import { applyTemplateKeywords } from './templateKeywords'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
+import { enrichShotPrompts, type PromptReferenceContext } from './promptCanon'
 import { fallbackMove, fallbackScale } from './storyboardPrompt'
 
 export class StoryboardParseError extends Error {
@@ -96,7 +97,12 @@ function distributeDurations(total: number, count: number): number[] {
 
 export function parseStoryboardContent(
   raw: string,
-  options: { targetDurationSec: number; visualStyle: string; template?: StyleTemplate },
+  options: {
+    targetDurationSec: number
+    visualStyle: string
+    template?: StyleTemplate
+    references?: PromptReferenceContext
+  },
 ): Shot[] {
   let parsed: unknown
   try {
@@ -121,30 +127,45 @@ export function parseStoryboardContent(
     const subtitle = pickString(record, ['subtitle', 'dialogue', 'narration', '台词', '旁白', '字幕'])
     const audio = pickString(record, ['audio', 'bgm', 'sfx', '音效', 'BGM', '音效/BGM'])
     let imagePrompt =
-      pickString(record, ['imagePrompt', 'image_prompt', '生图 Prompt', '生图Prompt', 'prompt']) ||
-      `${options.visualStyle}, storyboard frame, cinematic lighting --ar 16:9`
+      pickString(record, ['imagePromptZh', 'imagePrompt', 'image_prompt', '生图 Prompt', '生图Prompt', 'prompt']) ||
+      `分镜画面，${options.visualStyle}，电影感构图 --ar 16:9`
     let videoPrompt =
-      pickString(record, ['videoPrompt', 'video_prompt', '生视频 Prompt', '生视频Prompt']) ||
-      'cinematic camera move, 24fps'
+      pickString(record, ['videoPromptZh', 'videoPrompt', 'video_prompt', '生视频 Prompt', '生视频Prompt']) ||
+      '按镜头时长完成动作与运镜，24fps'
+    let imagePromptEn = pickString(record, ['imagePromptEn', 'image_prompt_en', 'englishImagePrompt'])
+    let videoPromptEn = pickString(record, ['videoPromptEn', 'video_prompt_en', 'englishVideoPrompt'])
 
     if (options.template) {
       imagePrompt = applyTemplateKeywords(imagePrompt, options.template.imagePromptKeywords)
       videoPrompt = applyTemplateKeywords(videoPrompt, options.template.videoPromptKeywords)
+      if (imagePromptEn) imagePromptEn = applyTemplateKeywords(imagePromptEn, options.template.imagePromptKeywords)
+      if (videoPromptEn) videoPromptEn = applyTemplateKeywords(videoPromptEn, options.template.videoPromptKeywords)
     } else if (!imagePrompt.includes('--ar 16:9')) {
       imagePrompt = `${imagePrompt} --ar 16:9`
     }
-
-    return {
-      id: uid(),
-      order: index,
-      scale: normalizeScale(pickString(record, ['scale', 'shotScale', '景别']), index, options.template),
-      cameraMove: normalizeMove(pickString(record, ['cameraMove', 'camera', '运镜']), index, options.template),
-      durationSec: Math.max(1, Math.round(duration ?? fallbackDurations[index] ?? 5)),
-      sceneDescription,
-      imagePrompt,
-      videoPrompt,
-      subtitle,
-      audio: audio || undefined,
+    if (imagePromptEn && !imagePromptEn.includes('--ar 16:9')) {
+      imagePromptEn = `${imagePromptEn} --ar 16:9`
     }
+
+    return enrichShotPrompts(
+      {
+        id: uid(),
+        order: index,
+        scale: normalizeScale(pickString(record, ['scale', 'shotScale', '景别']), index, options.template),
+        cameraMove: normalizeMove(pickString(record, ['cameraMove', 'camera', '运镜']), index, options.template),
+        durationSec: Math.max(1, Math.round(duration ?? fallbackDurations[index] ?? 5)),
+        sceneDescription,
+        imagePrompt,
+        videoPrompt,
+        imagePromptEn: imagePromptEn || undefined,
+        videoPromptEn: videoPromptEn || undefined,
+        subtitle,
+        audio: audio || undefined,
+      },
+      {
+        visualStyle: options.visualStyle,
+        ...options.references,
+      },
+    )
   })
 }

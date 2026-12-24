@@ -16,19 +16,43 @@ export function joinWaveSpeedUrl(baseUrl: string, path: string): string {
   return suffix ? `${base}/${suffix}` : base
 }
 
+export function normalizeWaveSpeedModel(model: string): string {
+  return model.trim().replace(/^\/+/, '')
+}
+
+export function stripWaveSpeedEditSuffix(model: string): string {
+  return normalizeWaveSpeedModel(model).replace(/\/edit$/i, '')
+}
+
 export function usesWaveSpeedAspectRatio(model: string): boolean {
-  const normalized = model.trim().replace(/^\/+/, '').toLowerCase()
+  const normalized = stripWaveSpeedEditSuffix(model).toLowerCase()
   return /(?:^|\/)bytedance\/seedream-v5(?:$|[./_-])/.test(normalized)
 }
 
-export function buildWaveSpeedSubmitBody(model: string, prompt: string): Record<string, string> {
+export function supportsWaveSpeedReferenceImages(model: string): boolean {
+  const normalized = stripWaveSpeedEditSuffix(model).toLowerCase()
+  return normalized === 'bytedance/seedream-v5.5' || normalized === 'bytedance/seedream-v5.0-pro'
+}
+
+export function resolveWaveSpeedSubmitModel(model: string, useEdit: boolean): string {
+  const base = stripWaveSpeedEditSuffix(model)
+  return useEdit ? `${base}/edit` : base
+}
+
+export function buildWaveSpeedSubmitBody(
+  model: string,
+  prompt: string,
+  images?: string[],
+): Record<string, string | string[]> {
   if (usesWaveSpeedAspectRatio(model)) {
-    return {
+    const body: Record<string, string | string[]> = {
       prompt,
       aspect_ratio: WAVESPEED_DEFAULT_ASPECT_RATIO,
       resolution: WAVESPEED_DEFAULT_RESOLUTION,
       output_format: WAVESPEED_DEFAULT_OUTPUT_FORMAT,
     }
+    if (images?.length) body.images = images
+    return body
   }
   return {
     prompt,
@@ -182,12 +206,18 @@ async function pollWaveSpeedResult(
   throw new AiUpstreamError(`WaveSpeedAI 任务超时未完成：${taskId}`, 504, 'poll timeout')
 }
 
-export async function generateWaveSpeedImage(endpoint: AiImageEndpointConfig, prompt: string): Promise<string> {
-  const submitUrl = joinWaveSpeedUrl(endpoint.baseUrl, endpoint.model)
+export async function generateWaveSpeedImage(
+  endpoint: AiImageEndpointConfig,
+  prompt: string,
+  images?: string[],
+): Promise<string> {
+  const useEdit = Boolean(images?.length) && supportsWaveSpeedReferenceImages(endpoint.model)
+  const submitModel = resolveWaveSpeedSubmitModel(endpoint.model, useEdit)
+  const submitUrl = joinWaveSpeedUrl(endpoint.baseUrl, submitModel)
   const { response, payload } = await wavespeedFetch(endpoint, submitUrl, {
     method: 'POST',
     timeoutMs: 60000,
-    body: buildWaveSpeedSubmitBody(endpoint.model, prompt),
+    body: buildWaveSpeedSubmitBody(submitModel, prompt, useEdit ? images : undefined),
   })
   const data = assertWaveSpeedOk(response, payload, 'WaveSpeedAI 提交任务')
   const taskId = typeof data.id === 'string' ? data.id.trim() : ''

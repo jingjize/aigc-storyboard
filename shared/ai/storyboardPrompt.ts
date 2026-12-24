@@ -10,6 +10,8 @@ export interface StoryboardPromptInput {
     StyleTemplate,
     'name' | 'visualStyle' | 'description' | 'imagePromptKeywords' | 'videoPromptKeywords' | 'recommendedShots'
   >
+  characterLabels?: string[]
+  styleLabel?: string
 }
 
 export function suggestShotCount(targetDurationSec: number): number {
@@ -21,6 +23,14 @@ export function suggestShotCount(targetDurationSec: number): number {
 
 export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ role: 'system' | 'user'; content: string }> {
   const shotCount = suggestShotCount(input.targetDurationSec)
+  const referenceBlock = [
+    input.characterLabels?.length
+      ? `人物参考角色：${input.characterLabels.join('、')}。每个镜头都要写：人物外观严格参考人物参考图（${input.characterLabels.join('、')}）。`
+      : '当前未提供具体角色名，每个镜头仍要写：人物外观严格参考人物参考图，保持角色外形前后一致。',
+    input.styleLabel
+      ? `画风参考：${input.styleLabel}。每个镜头都要写：画面风格与色调严格参考画风参考图（${input.styleLabel}）。`
+      : `画风参考跟随视觉风格「${input.visualStyle}」。每个镜头都要写：画面风格与色调严格参考画风参考图。`,
+  ].join('\n')
   const templateBlock = input.template
     ? [
         `风格模板：${input.template.name}`,
@@ -41,11 +51,20 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
         '你是专业分镜导演，负责把创作者的点子写成可执行的中文分镜脚本。',
         '只输出 JSON，不要解释，不要 Markdown 标题。',
         'JSON 结构必须是：{"shots":[...]}。',
-        '每个镜头必须包含字段：scale, cameraMove, durationSec, sceneDescription, subtitle, audio, imagePrompt, videoPrompt。',
+        '每个镜头必须包含字段：scale, cameraMove, durationSec, sceneDescription, subtitle, audio, imagePrompt, videoPrompt, imagePromptEn, videoPromptEn。',
         `scale 只能是：${SHOT_SCALES.join('、')}。`,
         `cameraMove 只能是：${CAMERA_MOVES.join('、')}。`,
-        'sceneDescription、subtitle、audio 使用简体中文。',
-        'imagePrompt、videoPrompt 使用英文关键词，并在 imagePrompt 末尾保留 --ar 16:9。',
+        'sceneDescription、subtitle、audio、imagePrompt、videoPrompt 使用简体中文。imagePrompt 末尾保留 --ar 16:9。',
+        'imagePromptEn、videoPromptEn 使用专业英文生图/生视频提示词，imagePromptEn 末尾保留 --ar 16:9。',
+        '每个镜头的中英文 image/video Prompt 都必须写明人物外观一致性参考和画面风格参考。',
+        '若已提供人物参考图或角色名，必须点名引用，例如：人物外观严格参考人物参考图（女主）。英文对应写 character appearance strictly follows the character reference image。',
+        '若已提供画风参考图，必须写明：画面风格与色调严格参考画风参考图。英文对应写 visual style and color tone strictly follow the style reference image。',
+        '未提供参考图时，也要写：人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图。',
+        '每个镜头的中英文 videoPrompt 必须按该镜头 durationSec 拆成逐段时间轴动作脚本，覆盖 0s 到 durationSec。',
+        '时间轴格式固定为：0-2s: 主体动作、表情/细节与运镜; 2-4s: ...; 4-6s: ...。不要只写笼统一句话。',
+        'subtitle 与中英文 videoPrompt 中的台词必须精确，不能含糊概括。有人说话时必须写明：谁说话 + 精确原话（带引号）+ 对应时间段与语气/口型提示。',
+        '台词示例：2-5s: 女主微抬头看向镜头，轻声说“如果记忆也会下雨，我想它永远不会停。”，口型与台词同步。英文版保留同一句精确原话与时间段。',
+        '没有台词的纯画面镜头必须明确标注：无台词，仅环境音。英文版写 no dialogue, ambient sound only。',
         '所有镜头 durationSec 之和应接近目标时长。',
       ].join('\n'),
     },
@@ -58,6 +77,7 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
         `目标时长：${input.targetDurationSec} 秒`,
         `建议镜头数：${shotCount}（允许 4 到 8 镜）`,
         templateBlock,
+        referenceBlock,
         '请生成完整分镜 JSON。',
       ].join('\n'),
     },

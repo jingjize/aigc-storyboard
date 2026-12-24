@@ -1,6 +1,9 @@
 import { MOCK_IDEAS } from '../data/mockIdeas'
-import type { Idea, IdeaTag, StyleTemplate } from '../types/storyboard'
+import { enrichShotPrompts } from '../../shared/ai/promptCanon'
+import type { CharacterRef, Idea, IdeaTag, StyleRef, StyleTemplate } from '../types/storyboard'
 import { normalizeShot } from './preview'
+
+const MAX_CHARACTER_REFS = 8
 
 const IDEA_TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
 
@@ -8,6 +11,37 @@ export interface StoryboardStore {
   ideas: Idea[]
   customTemplates: StyleTemplate[]
   updatedAt: string
+}
+
+function normalizeCharacterRefs(value: unknown): CharacterRef[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const refs = value
+    .map((item, index) => {
+      if (!item || typeof item !== 'object') return null
+      const raw = item as Partial<CharacterRef>
+      const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+      if (!imageUrl) return null
+      return {
+        id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `char-${index + 1}`,
+        label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : `角色 ${index + 1}`,
+        imageUrl,
+      }
+    })
+    .filter((item): item is CharacterRef => Boolean(item))
+    .slice(0, MAX_CHARACTER_REFS)
+  return refs.length ? refs : undefined
+}
+
+function normalizeStyleRef(value: unknown): StyleRef | null | undefined {
+  if (value == null) return value === null ? null : undefined
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Partial<StyleRef>
+  const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+  if (!imageUrl) return undefined
+  return {
+    imageUrl,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined,
+  }
 }
 
 export function normalizeIdeas(ideas: Idea[]): Idea[] {
@@ -22,7 +56,19 @@ export function normalizeIdeas(ideas: Idea[]): Idea[] {
         ? idea.appliedTemplateKeywords
         : undefined,
     updatedAt: typeof idea.updatedAt === 'string' ? idea.updatedAt : idea.createdAt,
-    shots: Array.isArray(idea.shots) ? idea.shots.map((shot) => normalizeShot(shot)) : [],
+    shots: Array.isArray(idea.shots)
+      ? idea.shots.map((shot) => {
+          const normalized = normalizeShot(shot)
+          return enrichShotPrompts(normalized, {
+            visualStyle: idea.visualStyle,
+            characterLabels: idea.characterRefs?.map((item) => item.label),
+            styleLabel: idea.styleRef?.label,
+          })
+        })
+      : [],
+    characterRefs: normalizeCharacterRefs(idea.characterRefs),
+    styleRef: normalizeStyleRef(idea.styleRef),
+    attachReferenceImages: typeof idea.attachReferenceImages === 'boolean' ? idea.attachReferenceImages : undefined,
   }))
 }
 

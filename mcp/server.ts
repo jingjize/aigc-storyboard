@@ -28,6 +28,8 @@ const shotInputSchema = z.object({
   sceneDescription: z.string().optional(),
   imagePrompt: z.string().optional(),
   videoPrompt: z.string().optional(),
+  imagePromptEn: z.string().optional(),
+  videoPromptEn: z.string().optional(),
   subtitle: z.string().optional(),
 })
 
@@ -127,6 +129,8 @@ function createServer() {
         sceneDescription: z.string().optional(),
         imagePrompt: z.string().optional(),
         videoPrompt: z.string().optional(),
+        imagePromptEn: z.string().optional(),
+        videoPromptEn: z.string().optional(),
         subtitle: z.string().optional(),
       },
     },
@@ -153,6 +157,8 @@ function createServer() {
         sceneDescription: z.string().optional(),
         imagePrompt: z.string().optional(),
         videoPrompt: z.string().optional(),
+        imagePromptEn: z.string().optional(),
+        videoPromptEn: z.string().optional(),
         subtitle: z.string().optional(),
       },
     },
