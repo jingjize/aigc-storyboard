@@ -46,6 +46,7 @@ function publicShot(shot: Shot) {
     imagePrompt: shot.imagePrompt,
     videoPrompt: shot.videoPrompt,
     subtitle: shot.subtitle,
+    audio: shot.audio ?? '',
     hasPreviewImage: Boolean(shot.imageUrl),
     imageSource: shot.imageSource ?? null,
     imageLabel: shot.imageLabel ?? null,
@@ -82,6 +83,7 @@ function normalizeIncomingShot(input: Partial<Shot>, order: number, template?: S
     imagePrompt,
     videoPrompt,
     subtitle: typeof input.subtitle === 'string' ? input.subtitle : '',
+    audio: typeof input.audio === 'string' ? input.audio : '',
   }
 }
 

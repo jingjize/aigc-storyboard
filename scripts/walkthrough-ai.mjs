@@ -1,0 +1,125 @@
+import { chromium } from 'playwright'
+import { mkdir } from 'node:fs/promises'
+import { spawn, spawnSync } from 'node:child_process'
+import path from 'node:path'
+
+const baseUrl = process.env.BASE_URL ?? 'http://127.0.0.1:5173'
+const mockBase = process.env.MOCK_OPENAI_URL ?? 'http://127.0.0.1:8787/v1'
+const artifacts = process.env.WALKTHROUGH_ARTIFACTS ?? '/opt/cursor/artifacts'
+const videoDir = '/tmp/storyboard-ai-video'
+const ideaTitle = '雨巷旧信 · 真实分镜'
+
+await mkdir(artifacts, { recursive: true })
+await mkdir(videoDir, { recursive: true })
+
+function artifactPath(name) {
+  return path.join(artifacts, name)
+}
+
+async function waitFor(url, timeoutMs = 20000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const response = await fetch(url)
+      if (response.ok) return
+    } catch {
+      /* retry */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  throw new Error(`Timed out waiting for ${url}`)
+}
+
+let mockProcess = null
+if (!process.env.MOCK_OPENAI_URL) {
+  mockProcess = spawn('node', ['scripts/mock-openai-server.mjs'], {
+    cwd: process.cwd(),
+    env: { ...process.env, MOCK_OPENAI_PORT: '8787' },
+    stdio: 'inherit',
+  })
+  await waitFor('http://127.0.0.1:8787/health')
+}
+
+const browser = await chromium.launch({
+  channel: process.env.PW_CHANNEL ?? 'chrome',
+})
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  recordVideo: { dir: videoDir, size: { width: 1440, height: 900 } },
+})
+const page = await context.newPage()
+const consoleIssues = []
+page.on('console', (message) => {
+  if (message.type() === 'error' || message.type() === 'warning') {
+    consoleIssues.push(`${message.type()}: ${message.text()}`)
+  }
+})
+page.on('pageerror', (error) => {
+  consoleIssues.push(`pageerror: ${error.message}`)
+})
+
+await page.goto(baseUrl, { waitUntil: 'networkidle' })
+await page.evaluate(() => localStorage.clear())
+await page.reload({ waitUntil: 'networkidle' })
+await page.getByRole('heading', { name: '灵感点子库' }).waitFor()
+
+await page.getByRole('button', { name: '模型设置' }).click()
+const settings = page.getByRole('dialog', { name: '模型设置' })
+await settings.waitFor()
+await settings.getByRole('button', { name: 'OpenAI' }).click()
+await settings.locator('input').nth(0).fill(mockBase)
+await settings.locator('input').nth(1).fill('mock-fence')
+await settings.locator('input[type="password"]').nth(0).fill('sk-walkthrough-llm')
+await settings.locator('input').nth(3).fill(mockBase)
+await settings.locator('input').nth(4).fill('mock-b64')
+await settings.locator('input[type="password"]').nth(1).fill('sk-walkthrough-image')
+await settings.getByRole('button', { name: '测试连通性' }).nth(0).click()
+await settings.getByText('LLM 连通成功').waitFor({ timeout: 10000 })
+await settings.getByRole('button', { name: '测试连通性' }).nth(1).click()
+await settings.getByText('生图服务连通成功').waitFor({ timeout: 10000 })
+await page.screenshot({ path: artifactPath('ai_model_settings.png') })
+await settings.getByRole('button', { name: '保存配置' }).click()
+await settings.getByText('模型配置已保存').waitFor()
+await settings.getByRole('button', { name: '关闭' }).click()
+
+await page.getByRole('button', { name: '＋ 新建点子' }).click()
+const modal = page.getByRole('dialog', { name: '新建点子' })
+await modal.getByPlaceholder('例如：雨夜角色短片').fill(ideaTitle)
+await modal.getByRole('button', { name: '水彩绘本' }).click()
+await modal.getByRole('button', { name: '生成分镜脚本' }).click()
+await page.getByRole('heading', { name: ideaTitle }).waitFor({ timeout: 15000 })
+await page.getByText('雨夜巷口，纸灯笼在风里轻轻晃动。').waitFor()
+await page.getByText('构图占位').first().waitFor()
+await page.screenshot({ path: artifactPath('ai_storyboard_generated.png') })
+
+await page.getByRole('button', { name: '生成分镜图' }).first().click()
+await page.getByText('AI 生成').first().waitFor({ timeout: 15000 })
+const preview = page.locator('article img').first()
+await preview.waitFor()
+const naturalWidth = await preview.evaluate((image) => image.naturalWidth)
+if (!naturalWidth) throw new Error('AI preview image did not render')
+await page.screenshot({ path: artifactPath('ai_shot_preview.png') })
+
+if (consoleIssues.length) {
+  throw new Error(`Browser console was not clean:\n${consoleIssues.join('\n')}`)
+}
+
+const video = page.video()
+await page.close()
+const videoPath = video ? await video.path() : null
+await context.close()
+await browser.close()
+if (mockProcess) mockProcess.kill('SIGTERM')
+
+if (!videoPath) throw new Error('Walkthrough video was not recorded')
+const demoPath = artifactPath('demo-ai-storyboard.mp4')
+const ffmpeg = spawnSync(
+  'ffmpeg',
+  ['-y', '-i', videoPath, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', demoPath],
+  { encoding: 'utf8' },
+)
+if (ffmpeg.status !== 0) {
+  throw new Error(ffmpeg.stderr || 'ffmpeg failed to write demo video')
+}
+console.log('VIDEO_PATH=' + demoPath)
+console.log('AI walkthrough screenshots saved to', artifacts)

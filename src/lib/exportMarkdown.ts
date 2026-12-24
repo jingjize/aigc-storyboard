@@ -33,6 +33,7 @@ export function toMarkdown(idea: Idea): string {
       `| 生图 Prompt | \`${shot.imagePrompt}\` |`,
       `| 生视频 Prompt | \`${shot.videoPrompt}\` |`,
       `| 字幕 | ${shot.subtitle.replace(/\|/g, '\\|')} |`,
+      `| 音效/BGM | ${(shot.audio || '—').replace(/\|/g, '\\|')} |`,
       '',
     )
   })
@@ -61,6 +62,7 @@ export function toExportJson(idea: Idea) {
       imagePrompt: shot.imagePrompt,
       videoPrompt: shot.videoPrompt,
       subtitle: shot.subtitle,
+      audio: shot.audio ?? '',
       hasPreviewImage: Boolean(shot.imageUrl),
       imageSource: shot.imageSource ?? null,
       imageLabel: shot.imageLabel ?? previewStatusLabel(shot),

@@ -100,13 +100,18 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
 
 export function createIdeaFromForm(form: NewIdeaForm, styleTemplate?: StyleTemplate): Idea {
   const tags: IdeaTag[] = form.tags.length ? form.tags : ['短视频']
+  return createIdeaFromShots(form, generateShotsFromForm({ ...form, tags }, styleTemplate), styleTemplate)
+}
+
+export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTemplate?: StyleTemplate): Idea {
+  const tags: IdeaTag[] = form.tags.length ? form.tags : ['短视频']
   return {
     id: uid(),
     title: form.title.trim() || '未命名点子',
     tags,
     visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle || '电影感写实',
     targetDurationSec: form.targetDurationSec,
-    shots: generateShotsFromForm({ ...form, tags }, styleTemplate),
+    shots: shots.map((shot, index) => ({ ...shot, order: index })),
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     isExample: false,
@@ -143,5 +148,6 @@ export function createBlankShot(order: number, styleTemplate?: StyleTemplate): S
     imagePrompt: styleTemplate ? applyTemplateKeywords(imagePrompt, styleTemplate.imagePromptKeywords) : imagePrompt,
     videoPrompt: styleTemplate ? applyTemplateKeywords(videoPrompt, styleTemplate.videoPromptKeywords) : videoPrompt,
     subtitle: '',
+    audio: '',
   }
 }

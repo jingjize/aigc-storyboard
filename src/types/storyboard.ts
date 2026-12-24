@@ -6,7 +6,7 @@ export type ShotScale = '特写' | '近景' | '中景' | '全景' | '远景' | '
 
 export type CameraMove = '固定' | '推镜' | '拉镜' | '摇镜' | '移镜' | '跟镜' | '环绕' | '升降'
 
-export type ShotImageSource = 'upload' | 'paste' | 'mock-gen'
+export type ShotImageSource = 'upload' | 'paste' | 'mock-gen' | 'ai-gen'
 
 export interface Shot {
   id: string
@@ -18,6 +18,7 @@ export interface Shot {
   imagePrompt: string
   videoPrompt: string
   subtitle: string
+  audio?: string
   imageUrl?: string
   imageSource?: ShotImageSource
   imageLabel?: string

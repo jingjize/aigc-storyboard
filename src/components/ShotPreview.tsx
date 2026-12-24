@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import type { Shot, TemplatePreviewTint } from '../types/storyboard'
+import { fetchAiConfig, generateShotImage } from '../lib/aiClient'
 import { compressImageBlob, generateMockFrame } from '../lib/imagePreview'
 import { clearShotPreview, previewStatusLabel } from '../lib/preview'
 import { CompositionPlaceholder } from './CompositionPlaceholder'
@@ -88,33 +89,57 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
     await handleFiles(event.dataTransfer.files, 'upload')
   }
 
-  const generateFrame = () => {
+  const applyMockFrame = () => {
+    const imageUrl = generateMockFrame({
+      title: ideaTitle,
+      scale: shotRef.current.scale,
+      cameraMove: shotRef.current.cameraMove,
+      visualStyle,
+      tags,
+      shotIndex: index,
+      previewTint,
+    })
+    onChangeRef.current({
+      ...shotRef.current,
+      imageUrl,
+      imageSource: 'mock-gen',
+      imageLabel: '本地模拟示意 · 未接生图 API',
+    })
+    setHint('已生成本地示意帧。')
+  }
+
+  const generateFrame = async (mode: 'auto' | 'mock' = 'auto') => {
     setGenerating(true)
     setError(null)
-    window.setTimeout(() => {
-      try {
-        const imageUrl = generateMockFrame({
-          title: ideaTitle,
-          scale: shot.scale,
-          cameraMove: shot.cameraMove,
-          visualStyle,
-          tags,
-          shotIndex: index,
-          previewTint,
-        })
-        onChange({
-          ...shot,
-          imageUrl,
-          imageSource: 'mock-gen',
-          imageLabel: '本地模拟示意 · 未接生图 API',
-        })
-        setHint('已生成本地示意帧。后续接入真实生图 key 后，可替换为真实出图。')
-      } catch {
-        setError('模拟分镜图生成失败。')
-      } finally {
-        setGenerating(false)
+    try {
+      if (mode === 'mock') {
+        applyMockFrame()
+        return
       }
-    }, 800)
+
+      const config = await fetchAiConfig()
+      if (!config?.image.configured) {
+        applyMockFrame()
+        setHint('未配置生图 Key，已使用本地模拟示意。')
+        return
+      }
+
+      const generated = await generateShotImage(shotRef.current.imagePrompt)
+      const blob = await (await fetch(generated.imageUrl)).blob()
+      const imageUrl = await compressImageBlob(blob)
+      onChangeRef.current({
+        ...shotRef.current,
+        imageUrl,
+        imageSource: 'ai-gen',
+        imageLabel: 'AI 生成',
+      })
+      setHint('已写入真实生图结果。')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '生图失败'
+      setError(message)
+    } finally {
+      setGenerating(false)
+    }
   }
 
   const hasImage = Boolean(shot.imageUrl)
@@ -131,7 +156,7 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
         onDrop={handleDrop}
         className="overflow-hidden border border-line bg-[#fffaf2] outline-none focus:border-accent"
       >
-        <div className="relative aspect-video w-full overflow-hidden">
+        <div className="relative aspect-video w-full overflow-hidden bg-[#120e0a]">
           <button
             type="button"
             onClick={() => setLightbox(true)}
@@ -153,7 +178,7 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
           </button>
           {generating && (
             <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs text-[#fff8ef]">
-              正在生成示意帧…
+              正在生成分镜图…
             </span>
           )}
         </div>
@@ -170,7 +195,7 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
             <button
               type="button"
               disabled={generating}
-              onClick={generateFrame}
+              onClick={() => void generateFrame('auto')}
               className="border border-line px-2 py-1 text-[10px] text-accent hover:border-accent disabled:opacity-50"
             >
               {hasImage ? '重新生成' : '生成分镜图'}
@@ -199,7 +224,31 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
             {(hovered || focused) && ' · 聚焦或悬停后可 Ctrl/Cmd+V 粘贴图片'}
           </p>
           {hint && <p className="text-[10px] text-accent">{hint}</p>}
-          {error && <p className="text-[10px] text-red-800">{error}</p>}
+          {error && (
+            <div className="space-y-1">
+              <p className="text-[10px] text-red-800" role="alert">
+                {error}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void generateFrame('auto')}
+                  className="border border-line px-2 py-1 text-[10px] text-accent hover:border-accent disabled:opacity-50"
+                >
+                  重试
+                </button>
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void generateFrame('mock')}
+                  className="border border-line px-2 py-1 text-[10px] text-muted hover:text-ink disabled:opacity-50"
+                >
+                  改用本地示意
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

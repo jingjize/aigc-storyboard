@@ -199,6 +199,16 @@ export function ShotCard({
           className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
         />
       </label>
+
+      <label className="mt-3 block text-xs text-muted">
+        音效 / BGM
+        <textarea
+          rows={2}
+          value={shot.audio ?? ''}
+          onChange={(event) => patch({ audio: event.target.value })}
+          className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+        />
+      </label>
         </div>
       </div>
     </article>

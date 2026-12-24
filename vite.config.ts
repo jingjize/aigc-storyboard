@@ -1,7 +1,8 @@
 import { resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { storyboardAiPlugin } from './shared/ai/vitePlugin'
 import { getStoryboardDataPath, readSharedStore, writeSharedStore } from './shared/sharedStore'
 import { normalizeStore } from './src/lib/storeNormalize'
 
@@ -77,6 +78,13 @@ function storyboardStorePlugin(): Plugin {
   }
 }
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), storyboardStorePlugin()],
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  for (const [key, value] of Object.entries(env)) {
+    if (process.env[key] === undefined) process.env[key] = value
+  }
+
+  return {
+    plugins: [react(), tailwindcss(), storyboardStorePlugin(), storyboardAiPlugin()],
+  }
 })

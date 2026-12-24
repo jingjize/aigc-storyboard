@@ -7,9 +7,10 @@ import { NewIdeaModal } from './components/NewIdeaModal'
 import { ExportModal } from './components/ExportModal'
 import { TemplateLibraryModal } from './components/TemplateLibraryModal'
 import { McpConnectModal } from './components/McpConnectModal'
+import { ModelSettingsModal } from './components/ModelSettingsModal'
+import { generateIdeaWithAiFallback } from './lib/aiClient'
 import {
   createBlankShot,
-  createIdeaFromForm,
   reorderShots,
   totalDuration,
 } from './lib/generateStoryboard'
@@ -40,7 +41,9 @@ export default function App() {
   const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false)
   const [generating, setGenerating] = useState(false)
+  const [generateError, setGenerateError] = useState<string | null>(null)
   const [storageError, setStorageError] = useState<string | null>(null)
   const [syncMode, setSyncMode] = useState<'file' | 'local' | 'unknown'>('unknown')
   const [syncing, setSyncing] = useState(false)
@@ -117,22 +120,32 @@ export default function App() {
 
   const handleNewIdea = (form: NewIdeaForm) => {
     setGenerating(true)
-    window.setTimeout(() => {
-      const template = findTemplate(form.templateId, customTemplates)
-      const idea = touchIdea(createIdeaFromForm(form, template))
-      setIdeas((prev) => {
-        const next = [idea, ...prev]
-        const result = saveIdeas(next)
-        setStorageError(result.ok ? null : (result.message ?? '保存到本地失败'))
-        return next
-      })
-      setSelectedId(idea.id)
-      setMainView('board')
-      setHighlightedShotId(null)
-      setGenerating(false)
-      setNewModalOpen(false)
-      setNewIdeaTemplateId(undefined)
-    }, 900)
+    setGenerateError(null)
+    void (async () => {
+      try {
+        const template = findTemplate(form.templateId, customTemplates)
+        const result = await generateIdeaWithAiFallback(form, template)
+        const idea = touchIdea(result.idea)
+        setIdeas((prev) => {
+          const next = [idea, ...prev]
+          const saved = saveIdeas(next)
+          setStorageError(saved.ok ? null : (saved.message ?? '保存到本地失败'))
+          return next
+        })
+        setSelectedId(idea.id)
+        setMainView('board')
+        setHighlightedShotId(null)
+        setNewModalOpen(false)
+        setNewIdeaTemplateId(undefined)
+        if (result.source === 'mock' && result.warning) {
+          setStorageError(result.warning)
+        }
+      } catch (error) {
+        setGenerateError(error instanceof Error ? error.message : '分镜生成失败')
+      } finally {
+        setGenerating(false)
+      }
+    })()
   }
 
   const handleReset = () => {
@@ -251,6 +264,13 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setModelSettingsOpen(true)}
+              className="border border-line px-4 py-2 text-sm text-ink hover:border-accent"
+            >
+              模型设置
+            </button>
+            <button
+              type="button"
               onClick={() => setMcpOpen(true)}
               className="border border-line px-4 py-2 text-sm text-ink hover:border-accent"
             >
@@ -322,12 +342,14 @@ export default function App() {
         key={newModalOpen ? `new-idea-open-${newIdeaTemplateId ?? 'none'}` : 'new-idea-closed'}
         open={newModalOpen}
         generating={generating}
+        error={generateError}
         templates={customTemplates}
         initialTemplateId={newIdeaTemplateId}
         onClose={() => {
           if (!generating) {
             setNewModalOpen(false)
             setNewIdeaTemplateId(undefined)
+            setGenerateError(null)
           }
         }}
         onSubmit={handleNewIdea}
@@ -357,6 +379,7 @@ export default function App() {
           persistCustomTemplates(customTemplates.filter((item) => item.id !== templateId))
         }}
       />
+      <ModelSettingsModal open={modelSettingsOpen} onClose={() => setModelSettingsOpen(false)} />
       <McpConnectModal
         open={mcpOpen}
         syncMode={syncMode}

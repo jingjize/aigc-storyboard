@@ -13,6 +13,7 @@ dist-mcp
 dist-ssr
 *.local
 .storyboard-data.json
+.storyboard-ai-config.json
 .playwright-mcp
 .env
 .env.*

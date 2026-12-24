@@ -12,7 +12,9 @@
     "build:mcp": "node scripts/build-mcp.mjs",
     "mcp": "npm run build:mcp && node dist-mcp/server.js",
     "test:mcp": "node scripts/test-mcp.mjs",
-    "walkthrough": "node scripts/walkthrough.mjs"
+    "test:ai": "node scripts/test-ai.mjs",
+    "walkthrough": "node scripts/walkthrough.mjs",
+    "walkthrough:ai": "node scripts/walkthrough-ai.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

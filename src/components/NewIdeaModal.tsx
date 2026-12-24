@@ -8,6 +8,7 @@ const STYLE_PRESETS = ['日系赛璐璐', '电影胶片', '3D 盲盒', '赛博�
 interface NewIdeaModalProps {
   open: boolean
   generating: boolean
+  error?: string | null
   templates: StyleTemplate[]
   initialTemplateId?: string
   onClose: () => void
@@ -17,6 +18,7 @@ interface NewIdeaModalProps {
 export function NewIdeaModal({
   open,
   generating,
+  error,
   templates,
   initialTemplateId,
   onClose,
@@ -80,7 +82,9 @@ export function NewIdeaModal({
         <h2 id="new-idea-title" className="text-xl text-ink">
           新建点子
         </h2>
-        <p className="mt-1 text-sm text-muted">可先套用风格模板，再本地模拟生成分镜脚本。生成后不会自动全量生图。</p>
+        <p className="mt-1 text-sm text-muted">
+          可先套用风格模板，再生成分镜脚本。已配置 LLM 时走真实模型，否则本地模拟。生成后不会自动全量生图。
+        </p>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <fieldset>
@@ -197,6 +201,11 @@ export function NewIdeaModal({
         {generating && (
           <p className="mt-4 animate-pulse text-center text-xs text-accent">
             正在拆解镜头结构、分配时长与 Prompt 模板…
+          </p>
+        )}
+        {error && (
+          <p className="mt-4 text-center text-xs text-red-800" role="alert">
+            {error}
           </p>
         )}
       </div>
