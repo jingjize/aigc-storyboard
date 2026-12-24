@@ -54,7 +54,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'anime cel-shaded, rainy rooftop at night, lone girl with translucent umbrella, neon city bokeh, cinematic wide shot, highly detailed --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (日系赛璐璐 · 霓虹雨雾 · 电影级景深)',
         subtitle: '2-5s: 女主轻声说“如果记忆也会下雨，我想它永远不会停。”，口型与台词同步',
-        audio: '暴雨砸在伞面与远处城市低频',
+        audio: '暴雨砸在伞面，远处城市低频底噪',
         beats: [
           beat('acg-s1-b1', 0, 2, '远景', '推镜', '暴雨天台全貌入画，少女撑透明伞站在边缘，霓虹在积水里碎成光斑。'),
           beat(
@@ -161,7 +161,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'cinematic end card, anime title typography in rain mist, minimalist credits layout, cool blue tones --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (日系赛璐璐 · 霓虹雨雾 · 电影级景深)',
         subtitle: '2-15s: 无台词，仅环境音',
-        audio: '雨声拉远，钢琴尾音落下',
+        audio: '雨声拉远，雨滴落在天台积水里',
         beats: [
           beat('acg-s5-b1', 0, 6, '远景', '拉镜', '城市灯火逐渐退远，雨幕把天台轮廓洗成剪影。', '无台词，仅环境音'),
           beat('acg-s5-b2', 6, 11, '大远景', '固定', '标题字样在雨雾中淡入，字距保持可读。'),
@@ -191,7 +191,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'cyberpunk megacity aerial, stacked skyscrapers, holographic SYNTH CORE billboard, drone trails, teal-magenta palette --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (赛博朋克 · 故障艺术 · 高对比霓虹)',
         subtitle: '2-7s: 无台词，仅环境音',
-        audio: '低频合成器铺底，广告牌电流噼啪',
+        audio: '广告牌电流噼啪，无人机掠过的风声',
         beats: [
           beat('mv-s1-b1', 0, 3, '大远景', '移镜', '镜头横移掠过层叠摩天楼，全息广告牌亮起「SYNTH CORE」。', '无台词，仅环境音'),
           beat('mv-s1-b2', 3, 6, '远景', '推镜', '无人机从楼缝穿出，广告牌故障闪烁两次。'),
@@ -210,7 +210,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'cyberpunk AI singer, wireframe-to-solid glitch body, reflective wet alley, neon signs, music video framing --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (赛博朋克 · 故障艺术 · 高对比霓虹)',
         subtitle: '2-11s: AI 歌者轻声说“我在数据里重生，在节拍里失明。”，口型与台词同步',
-        audio: '脚步电子涟漪与鼓点对齐',
+        audio: '脚步激起电子涟漪，雨巷积水声',
         beats: [
           beat('mv-s2-b1', 0, 4, '中景', '跟拍', 'AI 歌者走进雨巷，镜面地面映出线框身体，脚步激起数字涟漪。'),
           beat(
@@ -237,7 +237,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'close-up cyber singer lips, audio waveform overlay, RGB noise particles, chrome micro details --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (赛博朋克 · 故障艺术 · 高对比霓虹)',
         subtitle: '2-9s: AI 歌者轻声说“Core · Core · 烧穿夜的寂静”，口型与台词同步',
-        audio: '合成器主旋律贴着口型推进',
+        audio: '唇边电流噼啪与近景呼吸声',
         beats: [
           beat('mv-s3-b1', 0, 3, '特写', '环绕', '镜头绕到歌者唇边，合成器波形叠在口型上。'),
           beat(
@@ -264,7 +264,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'holographic concert in cyber alley, low-poly crowd silhouettes, floating stage, laser arrays --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (赛博朋克 · 故障艺术 · 高对比霓虹)',
         subtitle: '2-14s: AI 歌者轻声说“把孤独编译成狂欢。”，口型与台词同步',
-        audio: '副歌鼓点与激光扫过的电流声',
+        audio: '激光扫过的电流声与人群脚步',
         beats: [
           beat('mv-s4-b1', 0, 5, '全景', '推镜', '巷口炸开全息舞台，低多边形人群虚影从地面升起。'),
           beat(
@@ -291,7 +291,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'dark cyber city pullback, lone glowing SYNTH CORE logo, minimalist end frame, film grain --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (赛博朋克 · 故障艺术 · 高对比霓虹)',
         subtitle: '2-14s: 无台词，仅环境音',
-        audio: '混响尾音拉长，城市底噪退去',
+        audio: '灯光熄灭的电流声，城市底噪退去',
         beats: [
           beat('mv-s5-b1', 0, 6, '远景', '拉镜', '演唱会灯光一层层熄灭，镜头从舞台拉回整座城市。', '无台词，仅环境音'),
           beat('mv-s5-b2', 6, 11, '大远景', '固定', '楼宇陷入黑暗，只剩 SYNTH CORE 徽标微弱闪烁。'),
@@ -321,7 +321,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           '3D product hero, MistGlow wireless earbuds emerging from soft fog, matte pearl finish, studio lighting, minimal --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (3D 盲盒质感 · 柔光棚拍 · 极简留白)',
         subtitle: '1-3s: 旁白轻声说“听见雾里的清晰。”，口型与台词同步',
-        audio: '柔雾散开的气声与轻钢琴',
+        audio: '柔雾散开的气声与细小电流',
         beats: [
           beat('prd-s1-b1', 0, 2, '特写', '推镜', '纯白背景里一团柔雾聚拢，雾光耳机轮廓开始显形。'),
           beat(
@@ -374,7 +374,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'stylized 3D character wearing earbuds, eyes closed, floating geometric sound waves, pastel gradient backdrop --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (3D 盲盒质感 · 柔光棚拍 · 极简留白)',
         subtitle: '2-7s: 旁白轻声说“降噪，也是降噪生活。”，口型与台词同步',
-        audio: '环境噪声退去，只留轻柔旋律',
+        audio: '环境噪声退去，只留轻微呼吸声',
         beats: [
           beat('prd-s3-b1', 0, 3, '中景', '固定', '风格化 3D 角色戴上耳机，周围抽象音波几何体开始缓慢漂浮。'),
           beat(
@@ -420,7 +420,7 @@ const RAW_IDEAS: Idea[] = [
         imagePromptEn:
           'minimal end card, MistGlow slogan typography, placeholder QR block, mist blue gradient --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image (3D 盲盒质感 · 柔光棚拍 · 极简留白)',
         subtitle: '1-4s: 旁白轻声说“雾光 · 即将发声”，口型与台词同步',
-        audio: '品牌提示音与钢琴收束',
+        audio: '品牌提示音与产品轻放声',
         beats: [
           beat('prd-s5-b1', 0, 2, '中景', '拉镜', '产品从画面中心退开，背景开始过渡到品牌雾蓝色。'),
           beat(

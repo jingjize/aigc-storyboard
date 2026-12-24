@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { IdeaSidebar } from './components/IdeaSidebar'
 import { ShotCard } from './components/ShotCard'
 import { ShotLightbox } from './components/ShotLightbox'
+import { ShotSwitcherBar } from './components/ShotSwitcherBar'
 import { ReferencePanel } from './components/ReferencePanel'
 import { TimelineView } from './components/TimelineView'
 import { scrollToShot } from './lib/scroll'
@@ -33,6 +34,21 @@ import { applyTemplateToIdea, createCustomTemplateFromIdea, findTemplate } from 
 import type { Idea, IdeaFilterTag, MainView, NewIdeaForm, PromptLanguage, Shot, StyleTemplate } from './types/storyboard'
 
 const PROMPT_LANG_KEY = 'aigc-storyboard-prompt-lang-v1'
+const BOARD_MODE_KEY = 'aigc-storyboard-board-mode-v1'
+
+function loadBoardMode(): 'focus' | 'tile' {
+  try {
+    return localStorage.getItem(BOARD_MODE_KEY) === 'tile' ? 'tile' : 'focus'
+  } catch {
+    return 'focus'
+  }
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
 
 function loadPromptLang(): PromptLanguage {
   try {
@@ -51,6 +67,8 @@ export default function App() {
   const [mainView, setMainView] = useState<MainView>('board')
   const [promptLang, setPromptLang] = useState<PromptLanguage>(() => loadPromptLang())
   const [highlightedShotId, setHighlightedShotId] = useState<string | null>(null)
+  const [focusedShotIndex, setFocusedShotIndex] = useState(0)
+  const [boardMode, setBoardMode] = useState<'focus' | 'tile'>(() => loadBoardMode())
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [newModalOpen, setNewModalOpen] = useState(false)
   const [newIdeaTemplateId, setNewIdeaTemplateId] = useState<string | undefined>(undefined)
@@ -151,6 +169,7 @@ export default function App() {
         setSelectedId(idea.id)
         setMainView('board')
         setHighlightedShotId(null)
+        setFocusedShotIndex(0)
         setNewModalOpen(false)
         setNewIdeaTemplateId(undefined)
         if (result.source === 'mock' && result.warning) {
@@ -169,6 +188,7 @@ export default function App() {
     commitIdeas(fresh)
     setSelectedId(fresh[0]?.id ?? null)
     setHighlightedShotId(null)
+    setFocusedShotIndex(0)
     setFilterTag('全部')
     setSearch('')
     setMainView('board')
@@ -196,6 +216,7 @@ export default function App() {
         }),
       ],
     }))
+    setFocusedShotIndex(shots.length)
   }
 
   const moveShot = (shotId: string, direction: -1 | 1) => {
@@ -214,28 +235,52 @@ export default function App() {
 
   const deleteShot = (shotId: string) => {
     if (!selected || selected.shots.length <= 1) return
+    const remaining = selected.shots.filter((shot) => shot.id !== shotId)
     updateIdea(selected.id, (idea) => ({
       ...idea,
       shots: reorderShots(idea.shots.filter((shot) => shot.id !== shotId)),
     }))
+    setFocusedShotIndex((current) => Math.max(0, Math.min(current, remaining.length - 1)))
   }
 
-  const jumpToShot = (shotId: string) => {
-    setHighlightedShotId(shotId)
+  const sortedShots = useMemo(() => (selected ? reorderShots(selected.shots) : []), [selected])
+  const safeFocusedIndex = sortedShots.length ? Math.min(focusedShotIndex, sortedShots.length - 1) : 0
+
+  const selectShotIndex = useCallback((index: number, scroll = boardMode === 'tile') => {
+    const shot = sortedShots[index]
+    if (!shot) return
+    setFocusedShotIndex(index)
+    setHighlightedShotId(shot.id)
     setMainView('board')
-    window.requestAnimationFrame(() => scrollToShot(shotId))
+    if (scroll) {
+      window.requestAnimationFrame(() => scrollToShot(shot.id))
+    }
     window.setTimeout(() => {
-      setHighlightedShotId((current) => (current === shotId ? null : current))
+      setHighlightedShotId((current) => (current === shot.id ? null : current))
     }, 1600)
+  }, [boardMode, sortedShots])
+
+  const jumpToShot = (shotId: string) => {
+    const index = sortedShots.findIndex((shot) => shot.id === shotId)
+    if (index >= 0) selectShotIndex(index, true)
   }
 
   const jumpToShotIndex = (index: number) => {
-    const shot = sortedShots[index]
-    if (!shot) return
-    jumpToShot(shot.id)
+    selectShotIndex(index, boardMode === 'tile')
   }
 
-  const sortedShots = selected ? reorderShots(selected.shots) : []
+  useEffect(() => {
+    if (!selected || mainView !== 'board' || lightboxIndex !== null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      if (isTypingTarget(event.target)) return
+      event.preventDefault()
+      if (event.key === 'ArrowLeft') selectShotIndex(safeFocusedIndex - 1)
+      else selectShotIndex(safeFocusedIndex + 1)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selected, mainView, lightboxIndex, safeFocusedIndex, selectShotIndex])
 
   return (
     <div className="flex h-full min-h-screen bg-workspace text-ink">
@@ -249,6 +294,7 @@ export default function App() {
         onSelect={(id) => {
           setSelectedId(id)
           setHighlightedShotId(null)
+          setFocusedShotIndex(0)
         }}
         onNewIdea={() => openNewIdea()}
         onOpenTemplates={() => setTemplateLibraryOpen(true)}
@@ -345,6 +391,21 @@ export default function App() {
           </div>
         </header>
 
+        {selected && mainView === 'board' && (
+          <ShotSwitcherBar
+            shotCount={sortedShots.length}
+            currentIndex={safeFocusedIndex}
+            mode={boardMode}
+            onPrev={() => selectShotIndex(safeFocusedIndex - 1)}
+            onNext={() => selectShotIndex(safeFocusedIndex + 1)}
+            onSelect={(index) => selectShotIndex(index)}
+            onModeChange={(mode) => {
+              setBoardMode(mode)
+              localStorage.setItem(BOARD_MODE_KEY, mode)
+            }}
+          />
+        )}
+
         <div className="flex-1 overflow-y-auto p-6">
           {!selected ? (
             <p className="text-center text-muted">从左侧选择示例点子，或点击「新建点子」创建分镜脚本。</p>
@@ -369,40 +430,45 @@ export default function App() {
                 idea={selected}
                 onChange={(updater) => updateIdea(selected.id, updater)}
               />
-              {sortedShots.map((shot, index) => (
-                <ShotCard
-                  key={shot.id}
-                  shot={shot}
-                  index={index}
-                  highlighted={shot.id === highlightedShotId}
-                  ideaId={selected.id}
-                  ideaTitle={selected.title}
-                  visualStyle={selected.visualStyle}
-                  tags={selected.tags}
-                  previewTint={selectedTemplate?.previewTint}
-                  attachReferenceImages={shouldAttachReferenceImages(selected)}
-                  referenceImages={collectIdeaReferenceImages(selected)}
-                  promptLang={promptLang}
-                  onPromptLangChange={(language) => {
-                    setPromptLang(language)
-                    localStorage.setItem(PROMPT_LANG_KEY, language)
-                  }}
-                  prevShotSummary={summarizeShot(sortedShots[index - 1])}
-                  nextShotSummary={summarizeShot(sortedShots[index + 1])}
-                  onChange={(next) => updateShot(shot.id, next)}
-                  onMoveUp={() => moveShot(shot.id, -1)}
-                  onMoveDown={() => moveShot(shot.id, 1)}
-                  onDelete={() => deleteShot(shot.id)}
-                  onPrevShot={() => jumpToShotIndex(index - 1)}
-                  onNextShot={() => jumpToShotIndex(index + 1)}
-                  onOpenLightbox={() => setLightboxIndex(index)}
-                  canMoveUp={index > 0}
-                  canMoveDown={index < sortedShots.length - 1}
-                  canDelete={sortedShots.length > 1}
-                  canPrevShot={index > 0}
-                  canNextShot={index < sortedShots.length - 1}
-                />
-              ))}
+              {(boardMode === 'focus' ? sortedShots.filter((_, index) => index === safeFocusedIndex) : sortedShots).map(
+                (shot) => {
+                  const index = sortedShots.findIndex((item) => item.id === shot.id)
+                  return (
+                    <ShotCard
+                      key={shot.id}
+                      shot={shot}
+                      index={index}
+                      highlighted={shot.id === highlightedShotId || (boardMode === 'tile' && index === safeFocusedIndex)}
+                      ideaId={selected.id}
+                      ideaTitle={selected.title}
+                      visualStyle={selected.visualStyle}
+                      tags={selected.tags}
+                      previewTint={selectedTemplate?.previewTint}
+                      attachReferenceImages={shouldAttachReferenceImages(selected)}
+                      referenceImages={collectIdeaReferenceImages(selected)}
+                      promptLang={promptLang}
+                      onPromptLangChange={(language) => {
+                        setPromptLang(language)
+                        localStorage.setItem(PROMPT_LANG_KEY, language)
+                      }}
+                      prevShotSummary={summarizeShot(sortedShots[index - 1])}
+                      nextShotSummary={summarizeShot(sortedShots[index + 1])}
+                      onChange={(next) => updateShot(shot.id, next)}
+                      onMoveUp={() => moveShot(shot.id, -1)}
+                      onMoveDown={() => moveShot(shot.id, 1)}
+                      onDelete={() => deleteShot(shot.id)}
+                      onPrevShot={() => jumpToShotIndex(index - 1)}
+                      onNextShot={() => jumpToShotIndex(index + 1)}
+                      onOpenLightbox={() => setLightboxIndex(index)}
+                      canMoveUp={index > 0}
+                      canMoveDown={index < sortedShots.length - 1}
+                      canDelete={sortedShots.length > 1}
+                      canPrevShot={index > 0}
+                      canNextShot={index < sortedShots.length - 1}
+                    />
+                  )
+                },
+              )}
               <button
                 type="button"
                 onClick={addShot}
@@ -483,7 +549,7 @@ export default function App() {
           onChangeIndex={(next) => {
             setLightboxIndex(next)
             const shot = sortedShots[next]
-            if (shot) jumpToShot(shot.id)
+            if (shot) selectShotIndex(next, boardMode === 'tile')
           }}
         />
       )}

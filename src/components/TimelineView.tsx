@@ -22,7 +22,7 @@ function shotCueSummary(shot: Shot): string {
   const audio = trimText(shot.audio)
   const parts: string[] = []
   if (subtitle) parts.push(`旁白/台词：${subtitle}`)
-  if (audio) parts.push(`音效/BGM：${audio}`)
+  if (audio) parts.push(`音效：${audio}`)
   return parts.join('  ·  ')
 }
 

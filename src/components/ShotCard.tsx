@@ -534,10 +534,11 @@ export function ShotCard({
                   />
                 </label>
                 <label className="mt-3 block text-xs text-muted">
-                  音效 / BGM
+                  音效（默认无 BGM）
                   <textarea
                     rows={2}
                     value={shot.audio ?? ''}
+                    placeholder="默认无 BGM，仅保留环境音/动作音效，如需配乐可手动注明"
                     onChange={(event) => {
                       const next = { ...shot, audio: event.target.value }
                       onChange(promptsMatchBeats(shot, promptContext) ? applyComposedVideoPrompts(next, promptContext) : next)

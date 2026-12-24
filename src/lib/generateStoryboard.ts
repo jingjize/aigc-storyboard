@@ -168,10 +168,10 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
         imagePromptEn: '',
         videoPromptEn: '',
         subtitle,
-        audio: i % 2 === 0 ? '环境底噪与轻配乐' : '脚步与空间混响',
+        audio: i % 2 === 0 ? '环境底噪与衣料摩擦声' : '脚步与空间混响',
         beats,
       },
-      { visualStyle: form.visualStyle },
+      { visualStyle: form.visualStyle, allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`) },
     )
     if (!styleTemplate) return enriched
     return {
@@ -204,7 +204,10 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
     shots: shots.map((shot, index) =>
       enrichShotPrompts(
         { ...shot, order: index },
-        { visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle },
+        {
+          visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle,
+          allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
+        },
       ),
     ),
     createdAt: new Date().toISOString(),

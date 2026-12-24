@@ -1,4 +1,5 @@
 import type { CameraMove, Shot, ShotBeat, ShotScale } from '../../src/types/storyboard'
+import { audioHasExplicitBgm, formatVideoPromptAudioLine, promptHasDefaultNoBgmLine } from './audioCanon'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 
 export type BeatPromptLanguage = 'zh' | 'en'
@@ -251,9 +252,7 @@ export function composeVideoPromptFromBeats(
       lines.push(`${beat.startSec}-${beat.endSec}s｜${beat.shotType}｜${beat.cameraMove}：${beat.action}${formatDialogue(beat.dialogue, 'zh')}`)
     }
   }
-  if (shot.audio?.trim()) {
-    lines.push(language === 'en' ? `Sound / atmosphere: ${shot.audio.trim()}` : `音效/氛围：${shot.audio.trim()}`)
-  }
+  lines.push(formatVideoPromptAudioLine(shot.audio, language))
   return lines.join('\n')
 }
 
@@ -301,10 +300,14 @@ export function promptsMatchBeats(
   )
 }
 
-export function shouldRecomposeVideoPrompt(text: string, durationSec: number): boolean {
+export function shouldRecomposeVideoPrompt(text: string, durationSec: number, audio?: string): boolean {
   const value = text.trim()
   if (!value) return true
   if (hasBoilerplateVideoPrompt(value)) return true
   if (/(?:^|[;\s])0-\d+s\s*:/.test(value) && !hasBeatPromptFormat(value, durationSec)) return true
-  return !hasBeatPromptFormat(value, durationSec)
+  if (!hasBeatPromptFormat(value, durationSec)) return true
+  if (!audioHasExplicitBgm(audio) && /(?:音效\/氛围：|Sound \/ atmosphere:)/.test(value) && !promptHasDefaultNoBgmLine(value)) {
+    return true
+  }
+  return false
 }

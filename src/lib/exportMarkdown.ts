@@ -39,7 +39,7 @@ export function toMarkdown(idea: Idea): string {
       `| 生图 Prompt EN | \`${shot.imagePromptEn || '—'}\` |`,
       `| 生视频 Prompt EN | \`${shot.videoPromptEn || '—'}\` |`,
       `| 字幕 | ${shot.subtitle.replace(/\|/g, '\\|')} |`,
-      `| 音效/BGM | ${(shot.audio || '—').replace(/\|/g, '\\|')} |`,
+      `| 音效（默认无 BGM） | ${(shot.audio || '—').replace(/\|/g, '\\|')} |`,
       '',
     )
   })

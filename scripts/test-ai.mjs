@@ -93,8 +93,11 @@ function assertBeatVideoPrompt(shot, label) {
     prompt.includes('无台词') || (/[“"].+[”"]/.test(prompt) && /(说|台词)/.test(prompt)),
     `${label} videoPrompt missing precise dialogue: ${prompt}`,
   )
+  assert(prompt.includes('无 BGM，保留音效：'), `${label} videoPrompt missing default no-BGM SFX line: ${prompt}`)
+  assert(!/(?:BGM|背景音乐|配乐)/.test(prompt.replace(/无 BGM/g, '')), `${label} videoPrompt still mentions BGM: ${prompt}`)
   assert(promptEn.includes('style reference') || promptEn.includes('character'), `${label} videoPromptEn missing reference: ${promptEn}`)
   assert(/(?:^|\n)0-\d+s｜/.test(promptEn), `${label} videoPromptEn missing beat line format: ${promptEn}`)
+  assert(promptEn.includes('No BGM, keep SFX:'), `${label} videoPromptEn missing default no-BGM SFX line: ${promptEn}`)
   for (const marker of BOILERPLATE) {
     assert(!prompt.includes(marker) && !promptEn.includes(marker), `${label} still contains boilerplate "${marker}"`)
   }
@@ -152,7 +155,7 @@ function rawGet(path) {
 const mock = start('node', ['scripts/mock-openai-server.mjs'], {
   MOCK_OPENAI_PORT: String(mockPort),
 })
-const vite = start('node', ['./node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(appPort), '--strictPort'], {
+const vite = start('node', ['./node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(appPort), '--strictPort', '--bypass-lock'], {
   STORYBOARD_AI_CONFIG_PATH: configPath,
   STORYBOARD_DATA_PATH: dataPath,
   STORYBOARD_ASSETS_DIR: assetsDir,
@@ -188,6 +191,15 @@ try {
   })
   const { parseStoryboardContent } = await import(bundled)
   const { composeVideoPromptFromBeats } = await import(beatsBundled)
+  const audioBundled = join(workdir, 'audio-canon.mjs')
+  await build({
+    entryPoints: ['shared/ai/audioCanon.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: audioBundled,
+  })
+  const { formatVideoPromptAudioLine, sanitizeShotAudio } = await import(audioBundled)
   const composedZh = composeVideoPromptFromBeats(
     {
       durationSec: 6,
@@ -254,8 +266,16 @@ try {
   assert(composedZh.includes('0-3s｜全景｜推镜'), 'composed Chinese prompt missing first beat')
   assert(composedZh.includes('3-6s｜特写｜静止'), 'composed Chinese prompt missing second beat')
   assert(composedZh.includes('今晚的风，好像把旧信又吹回来了。'), 'composed Chinese prompt missing exact dialogue')
+  assert(composedZh.includes('无 BGM，保留音效：远处雨声'), 'composed Chinese prompt missing default no-BGM SFX line')
+  assert(!composedZh.includes('配乐') && !composedZh.includes('背景音乐'), 'composed Chinese prompt should not mention BGM by default')
   assert(composedEn.includes('character reference image (女主)'), 'composed English prompt missing named character reference')
   assert(composedEn.includes('3-6s｜close-up｜static hold') || composedEn.includes('3-6s｜特写｜静止'), 'composed English prompt missing second beat')
+  assert(composedEn.includes('No BGM, keep SFX: 远处雨声'), 'composed English prompt missing default no-BGM SFX line')
+  const keptBgm = formatVideoPromptAudioLine('结尾加入轻柔钢琴 BGM', 'zh')
+  assert(keptBgm.includes('BGM') && !keptBgm.startsWith('无 BGM'), 'explicit user BGM should be preserved')
+  assert(!sanitizeShotAudio('环境底噪与轻钢琴').includes('钢琴'), 'default sanitize should strip background music phrases')
+  assert(sanitizeShotAudio('环境底噪与轻钢琴').includes('环境底噪'), 'default sanitize should keep remaining SFX')
+  assert(sanitizeShotAudio('用户要求加入配乐').includes('配乐'), 'explicit user 配乐 should be preserved')
   for (const marker of BOILERPLATE) {
     assert(!composedZh.includes(marker) && !composedEn.includes(marker), `composed prompt still contains boilerplate "${marker}"`)
   }

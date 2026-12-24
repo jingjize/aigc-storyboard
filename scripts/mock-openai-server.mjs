@@ -152,19 +152,21 @@ function buildBeats(durationSec, scale, cameraMove, scene, dialogue) {
   ].filter((beat) => beat.endSec > beat.startSec)
 }
 
-function timedVideoPrompt(durationSec, scale, cameraMove, scene, dialogue) {
+function timedVideoPrompt(durationSec, scale, cameraMove, scene, dialogue, audio) {
   const beats = buildBeats(durationSec, scale, cameraMove, scene, dialogue)
   return [
     '人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
     ...beats.map((beat) => `${beat.startSec}-${beat.endSec}s｜${beat.shotType}｜${beat.cameraMove}：${beat.action}${beat.dialogue ? `（台词：${beat.dialogue}）` : ''}`),
+    `无 BGM，保留音效：${audio || '环境音与动作音效'}`,
   ].join('\n')
 }
 
-function timedVideoPromptEn(durationSec, scale, cameraMove, scene, dialogue) {
+function timedVideoPromptEn(durationSec, scale, cameraMove, scene, dialogue, audio) {
   const beats = buildBeats(durationSec, scale, cameraMove, scene, dialogue)
   return [
     'character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
     ...beats.map((beat) => `${beat.startSec}-${beat.endSec}s｜${beat.shotType}｜${beat.cameraMove}: ${beat.action}${beat.dialogue ? ` (dialogue: ${beat.dialogue})` : ''}`),
+    `No BGM, keep SFX: ${audio || 'ambient and action sound effects'}`,
   ].join('\n')
 }
 
@@ -174,7 +176,7 @@ const BASE_SHOTS = [
     cameraMove: '推镜',
     sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
     subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
-    audio: '远处雨声与低沉弦乐',
+    audio: '远处雨声与巷口风声',
     dialogueEn: 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line',
   },
   {
@@ -198,7 +200,7 @@ const BASE_SHOTS = [
     cameraMove: '拉镜',
     sceneDescription: '伞面抬起，巷口重新露出被雨水洗亮的石板路。',
     subtitle: '2-7s: 女主轻声说“那就从这里重新开始。”，口型与台词同步',
-    audio: '雨势渐弱，钢琴进入',
+    audio: '雨势渐弱，石板路上的水花声',
     dialogueEn: 'the heroine softly says “那就从这里重新开始。”, lip sync with the spoken line',
   },
 ]
@@ -216,9 +218,9 @@ function buildShot(index, durationSec) {
     audio: base.audio,
     beats,
     imagePrompt: `分镜画面，${base.scale}，${scene}，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`,
-    videoPrompt: timedVideoPrompt(durationSec, base.scale, base.cameraMove, scene, base.subtitle),
+    videoPrompt: timedVideoPrompt(durationSec, base.scale, base.cameraMove, scene, base.subtitle, base.audio),
     imagePromptEn: `storyboard frame, ${scene} --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`,
-    videoPromptEn: timedVideoPromptEn(durationSec, base.scale, base.cameraMove, scene, base.dialogueEn),
+    videoPromptEn: timedVideoPromptEn(durationSec, base.scale, base.cameraMove, scene, base.dialogueEn, base.audio),
   }
 }
 
@@ -283,12 +285,12 @@ function refinePayload(fenced, userText) {
       durationSec,
       visual: scene,
       dialogue,
-      audio: '远处雨声与低沉弦乐',
+      audio: '远处雨声与巷口风声',
       beats,
       imagePrompt: `分镜画面，远景，${scene}，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`,
-      videoPrompt: timedVideoPrompt(durationSec, '远景', cameraMove, scene, dialogue),
+      videoPrompt: timedVideoPrompt(durationSec, '远景', cameraMove, scene, dialogue, '远处雨声与巷口风声'),
       imagePromptEn: `rainy alley at night, paper lantern, cinematic wide shot --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`,
-      videoPromptEn: timedVideoPromptEn(durationSec, '远景', cameraMove, scene, 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line'),
+      videoPromptEn: timedVideoPromptEn(durationSec, '远景', cameraMove, scene, 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line', '远处雨声与巷口风声'),
     },
     null,
     2,

@@ -116,6 +116,7 @@ export function buildPlanStoryboardMessages(input: PlanStoryboardInput): Array<{
         `stage 优先使用：${STAGES.join('、')}。`,
         'shotCount 必须等于 shots 数量，durationSec 之和应等于 targetDurationSec。',
         'visual 写核心画面与动作概要，dialogueIntent 写台词意图；无台词时明确写无台词。',
+        '默认不要 BGM / 背景音乐 / 配乐。规划里如提到声音，只写环境音、拟音或动作音效；只有用户在创意想法中明确要求 BGM/配乐时才规划配乐。',
       ].join('\n'),
     },
     {

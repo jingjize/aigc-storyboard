@@ -1,4 +1,5 @@
 import type { Shot, ShotBeat } from '../../src/types/storyboard'
+import { sanitizeShotAudio } from './audioCanon'
 import {
   applyComposedVideoPrompts,
   composeVideoPromptFromBeats,
@@ -17,6 +18,7 @@ export interface PromptReferenceContext {
   styleLabel?: string
   visualStyle?: string
   speaker?: string
+  allowBgm?: boolean
 }
 
 export interface TimedPromptShot {
@@ -185,7 +187,7 @@ export function ensureTimedActionScript(
   language: PromptLanguage = 'zh',
 ): string {
   const trimmed = text.trim()
-  if (!shouldRecomposeVideoPrompt(trimmed, shot.durationSec) && hasDialogueInstruction(trimmed)) return trimmed
+  if (!shouldRecomposeVideoPrompt(trimmed, shot.durationSec, shot.audio) && hasDialogueInstruction(trimmed)) return trimmed
   return buildTimedActionScript(shot, context, language)
 }
 
@@ -263,13 +265,16 @@ export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: P
     imagePromptEn: pair.imagePromptEn,
     videoPromptEn: pair.videoPromptEn,
   })
-  const recomposeZh = shouldRecomposeVideoPrompt(pair.videoPrompt, durationSec)
-  const recomposeEn = shouldRecomposeVideoPrompt(pair.videoPromptEn || '', durationSec)
-  const composed = applyComposedVideoPrompts(synced, context)
+  const audio = sanitizeShotAudio(shot.audio, Boolean(context.allowBgm))
+  const syncedWithAudio = { ...synced, audio }
+  const recomposeZh = shouldRecomposeVideoPrompt(pair.videoPrompt, durationSec, audio)
+  const recomposeEn = shouldRecomposeVideoPrompt(pair.videoPromptEn || '', durationSec, audio)
+  const composed = applyComposedVideoPrompts(syncedWithAudio, context)
   return {
     ...shot,
-    ...synced,
+    ...syncedWithAudio,
     subtitle,
+    audio,
     beats: composed.beats,
     scale: composed.scale,
     cameraMove: composed.cameraMove,
@@ -320,7 +325,7 @@ export function composeExportPrompt(
     return ensureNamedReferenceInstruction(enrichImagePrompt(source, context, language), context, language)
   }
   const prompt =
-    shouldRecomposeVideoPrompt(source, shot.durationSec) || hasBoilerplateVideoPrompt(source)
+    shouldRecomposeVideoPrompt(source, shot.durationSec, shot.audio) || hasBoilerplateVideoPrompt(source)
       ? composeVideoPromptFromBeats(
           {
             durationSec: shot.durationSec,

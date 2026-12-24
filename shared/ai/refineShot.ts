@@ -1,4 +1,5 @@
 import type { CameraMove, Shot, ShotScale } from '../../src/types/storyboard'
+import { userRequestedBgm } from './audioCanon'
 import { enrichShotPrompts, type PromptReferenceContext } from './promptCanon'
 import { extractJsonText, StoryboardParseError } from './parseStoryboard'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
@@ -69,7 +70,8 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
         `shotType 只能是：${SHOT_SCALES.join('、')}。cameraMove 只能是：${CAMERA_MOVES.join('、')}。`,
         'beats 为时间段数组，每段含 startSec, endSec, shotType, cameraMove, action, dialogue。6-8 秒镜头拆成 2-3 段不同景别/运镜。',
         'imagePrompt / videoPrompt 用简体中文，imagePromptEn / videoPromptEn 用专业英文。',
-        'videoPrompt 按 beats 换行：第 1 行参考约束，随后每段一行 0-3s｜全景｜推镜：动作（台词：……），尾行音效。',
+        'videoPrompt 按 beats 换行：第 1 行参考约束，随后每段一行 0-3s｜全景｜推镜：动作（台词：……），尾行默认写「无 BGM，保留音效：……」。英文写 No BGM, keep SFX: ...。',
+        '默认不要 BGM / 背景音乐 / 配乐，仅保留环境音、拟音、动作音效。只有修改指令明确要求加 BGM/配乐时才写 BGM。',
         '必须保留人物/画风参考，以及精确台词：谁说话 + 带引号原话 + 口型提示。无台词则写无台词，仅环境音。',
         '禁止空洞套话，例如“主体进入画面并建立动作起点”“主体推进核心动作”“主体完成收束动作”。',
         '保持与前后镜头连贯，不要改成另一个故事。',
@@ -135,10 +137,11 @@ export function applyLocalShotRefine(input: RefineShotInput): Shot {
     visualStyle: input.idea.visualStyle,
     characterLabels: input.idea.characterLabels,
     styleLabel: input.idea.styleLabel,
+    allowBgm: userRequestedBgm(instruction) || userRequestedBgm(input.shot.audio),
   })
 }
 
-export function parseRefinedShot(raw: string, current: Shot, context: RefineShotContext): Shot {
+export function parseRefinedShot(raw: string, current: Shot, context: RefineShotContext, instruction = ''): Shot {
   let parsed: unknown
   try {
     parsed = JSON.parse(extractJsonText(raw)) as unknown
@@ -172,5 +175,6 @@ export function parseRefinedShot(raw: string, current: Shot, context: RefineShot
     visualStyle: context.visualStyle,
     characterLabels: context.characterLabels,
     styleLabel: context.styleLabel,
+    allowBgm: userRequestedBgm(instruction) || userRequestedBgm(next.audio) || userRequestedBgm(current.audio),
   })
 }

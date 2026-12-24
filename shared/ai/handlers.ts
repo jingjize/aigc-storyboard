@@ -7,6 +7,7 @@ import { readBody, sendJson } from './http'
 import { imageUrlToWaveSpeedInput, persistImageDataUrl } from '../assets'
 import { resolveGeneratedImage } from './imageResult'
 import { AiUpstreamError, createChatCompletion, createImageGeneration, testEndpointConnectivity } from './openaiClient'
+import { userRequestedBgm } from './audioCanon'
 import { parseStoryboardContent, StoryboardParseError } from './parseStoryboard'
 import { buildPlanStoryboardMessages, buildLocalStoryboardPlan, parseStoryboardPlan } from './planStoryboard'
 import { applyLocalShotRefine, buildRefineShotMessages, parseRefinedShot, summarizeShot } from './refineShot'
@@ -298,6 +299,9 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
         characterLabels,
         styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
         visualStyle,
+        allowBgm: userRequestedBgm(
+          [concept, title, body.characterNotes, body.styleNotes].filter((item) => typeof item === 'string').join('\n'),
+        ),
       },
     })
     sendJson(res, 200, { source: 'llm', shots })
@@ -355,7 +359,7 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
       return
     }
     const content = await createChatCompletion(runtime.llm, buildRefineShotMessages(input))
-    sendJson(res, 200, { source: 'llm', shot: parseRefinedShot(content, shot, idea) })
+    sendJson(res, 200, { source: 'llm', shot: parseRefinedShot(content, shot, idea, instruction) })
   } catch (error) {
     const payload = asErrorPayload(error)
     sendJson(res, payload.status, payload.body)
