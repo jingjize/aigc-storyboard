@@ -17,6 +17,7 @@ import {
   syncShotFromBeats,
 } from '../../shared/ai/shotBeats'
 import { refineShotWithFallback } from '../lib/aiClient'
+import type { GenerateImageReference } from '../lib/aiClient'
 import type { Shot, ShotBeat, TemplatePreviewTint } from '../types/storyboard'
 import { ShotPreview } from './ShotPreview'
 
@@ -44,9 +45,10 @@ interface ShotCardProps {
   canPrevShot: boolean
   canNextShot: boolean
   attachReferenceImages: boolean
-  referenceImages: Array<{ kind: 'character' | 'style'; label?: string; imageUrl: string }>
+  referenceImages: GenerateImageReference[]
   promptLang: PromptLanguage
   onPromptLangChange?: (language: PromptLanguage) => void
+  prevShot?: Shot | null
   prevShotSummary?: string
   nextShotSummary?: string
 }
@@ -110,6 +112,7 @@ export function ShotCard({
   referenceImages,
   promptLang,
   onPromptLangChange,
+  prevShot,
   prevShotSummary,
   nextShotSummary,
 }: ShotCardProps) {
@@ -122,10 +125,12 @@ export function ShotCard({
   const [promptExpanded, setPromptExpanded] = useState(false)
   const beats = useMemo(() => deriveBeatsFromShot(shot), [shot])
   const badges = summarizeBeatBadges(beats)
+  const sceneRef = referenceImages.find((item) => item.kind === 'scene')
   const promptContext = {
     visualStyle,
     characterLabels: referenceImages.filter((item) => item.kind === 'character').map((item) => item.label || '').filter(Boolean),
     styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
+    sceneLabel: sceneRef ? sceneRef.label || '场景' : undefined,
   }
   const videoPrompt = getDisplayedPrompt(shot, 'video', promptLang)
   const promptRows = Math.max(promptExpanded ? 16 : 10, videoPrompt.split('\n').length + 1)
@@ -160,6 +165,7 @@ export function ShotCard({
           visualStyle,
           characterLabels: promptContext.characterLabels,
           styleLabel: promptContext.styleLabel,
+          sceneLabel: promptContext.sceneLabel,
           prevShotSummary,
           nextShotSummary,
         },
@@ -326,6 +332,7 @@ export function ShotCard({
           attachReferenceImages={attachReferenceImages}
           referenceImages={referenceImages}
           promptLang={promptLang}
+          prevShot={prevShot}
         />
         <div className="min-w-0 flex-1">
           <section className="border-2 border-accent bg-[#fff8ef] p-3">

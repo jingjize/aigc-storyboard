@@ -45,7 +45,7 @@ npm run dev
 
 新建点子改为两步：先填写创意想法、镜数与目标时长，调用 `POST /api/ai/plan-storyboard` 获取分镜规划；确认或微调逐镜大纲后，再调用 `POST /api/ai/generate-storyboard` 按选定镜数和总时长生成完整脚本。已配置 LLM 则走真实模型；未配置 Key 时，规划与单镜完善返回结构化本地模拟建议。生成后**不会自动全量生图**。已保存镜头可在卡片上使用「AI 完善本镜」，调用 `POST /api/ai/refine-shot` 按指令更新当前镜头并保留预览图，也可撤销上次完善。在分镜卡片 16:9 预览框中按需点击「生成分镜图」，生图接口使用当前显示语言的有效提示词。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url` 或 `b64_json`，由服务端拉取/解码后写入 `.storyboard-assets/`，并返回 `/api/assets/...`，避免把高清图塞进 JSON 与 `localStorage`。手动上传或粘贴参考图在开发模式下也会先落盘；静态无后端时继续回退 Base64，保证离线可用。
 
-选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`。`wavespeed-ai/z-image/turbo` 等模型提交 `{ prompt, size: "1280*720" }` 以适配 16:9 预览框。`bytedance/seedream-v5.5`（以及同类 `bytedance/seedream-v5*`）提交 `{ prompt, aspect_ratio: "16:9", resolution: "1k", output_format: "png" }`，不传 `size`。若当前点子配置了人物/风格参考图且勾选「生图时附带参考图」，Seedream 5.5 / 5.0 Pro 会改请求 `POST {baseUrl}/bytedance/seedream-v5.5/edit`（模型已以 `/edit` 结尾则不重复拼接），并把本地 `/api/assets/...` 参考图转成 data URL 放入 `images`，同时显式传 `aspect_ratio: "16:9"`。未配置参考图或未勾选附带时，仍走纯文生图。OpenAI 兼容生图和 `z-image/turbo` 不支持参考图输入，会继续纯文生图并提示切换 Seedream 5.5。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试，完成后由服务端拉取并写入 `.storyboard-assets/`。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
+选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`。`wavespeed-ai/z-image/turbo` 等模型提交 `{ prompt, size: "1280*720" }` 以适配 16:9 预览框。`bytedance/seedream-v5.5`（以及同类 `bytedance/seedream-v5*`）提交 `{ prompt, aspect_ratio: "16:9", resolution: "1k", output_format: "png" }`，不传 `size`。若当前点子配置了人物/场景/风格参考图且勾选「生图时附带参考图」，或勾选了「参考上一镜」，Seedream 5.5 / 5.0 Pro 会改请求 `POST {baseUrl}/bytedance/seedream-v5.5/edit`（模型已以 `/edit` 结尾则不重复拼接），并把本地 `/api/assets/...` 参考图转成 data URL 放入 `images`，同时显式传 `aspect_ratio: "16:9"`。未配置参考图或未勾选附带时，仍走纯文生图。OpenAI 兼容生图和 `z-image/turbo` 不支持参考图输入，会继续纯文生图并提示切换 Seedream 5.5。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试，完成后由服务端拉取并写入 `.storyboard-assets/`。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
 
 未配置 Key、或静态打包没有上述代理时，分镜与示意帧继续走原来的本地模拟逻辑，不影响离线编辑、`.storyboard-data.json` 同步和 stdio MCP Server。
 
@@ -128,12 +128,12 @@ npm run preview
 - 新建点子：两步式 AI 分镜规划。先写创意想法并选择镜数/时长，查看并微调 AI 建议后再生成完整分镜；不自动全量生图
 - 模板库：内置赛璐珞卡通动画、3D 写实、毛绒玩偶、Live2D、水彩绘本、赛博霓虹 MV，可套用到当前点子或保存自定义模板；套用时用 `【模板风格】…【/模板风格】` 原地替换 Prompt 关键词
 - 分镜画板：默认「单镜聚焦」，顶部固定切换条提供上一镜 / 下一镜、镜号点选和「全部平铺」；按钮位置不随镜头内容高度变化。键盘 `←` / `→` 可切镜。每个镜头卡片以「AI 生视频 Prompt」为主区，下方编辑多段时间节拍 `beats`；画面描述、首帧生图 Prompt、台词汇总和音效收在默认折叠的辅助区。左侧 16:9 预览和灯箱保持不变；每镜可「AI 完善本镜」并撤销上次完善
-- 视频提示词规范：每个镜头默认显示中文 `imagePrompt` / `videoPrompt`，并保存对应英文 `imagePromptEn` / `videoPromptEn`。画板顶部和镜头主区都可切换「中文 / EN」。`videoPrompt` 按时间段换行书写：第 1 行人物/画风参考，随后每段一行 `0-3s｜全景｜推镜：……`，尾行默认写「无 BGM，保留音效：……」。有台词时写清谁说话和精确原话，无台词标注「无台词，仅环境音」。只有用户明确要求 BGM/配乐时才写入配乐。旧镜头没有 `beats` 时会自动派生；「从时间段合成」可按当前节拍重写 Prompt，手动改过的 Prompt 不会被静默覆盖
-- 参考图设定：每个点子可保存最多 8 张人物参考图和 1 张画面风格参考图，开发模式独立落盘；勾选后 Seedream 5.5 生图会带入参考图
+- 视频提示词规范：每个镜头默认显示中文 `imagePrompt` / `videoPrompt`，并保存对应英文 `imagePromptEn` / `videoPromptEn`。画板顶部和镜头主区都可切换「中文 / EN」。`videoPrompt` 按时间段换行书写：第 1 行人物/画风参考（若已设置场景参考图则追加场景参考说明），随后每段一行 `0-3s｜全景｜推镜：……`，尾行默认写「无 BGM，保留音效：……」。有台词时写清谁说话和精确原话，无台词标注「无台词，仅环境音」。只有用户明确要求 BGM/配乐时才写入配乐。旧镜头没有 `beats` 时会自动派生；「从时间段合成」可按当前节拍重写 Prompt，手动改过的 Prompt 不会被静默覆盖
+- 参考图设定：每个点子可保存最多 8 张人物参考图、1 张场景参考图和 1 张画面风格参考图，开发模式独立落盘；勾选后 Seedream 5.5 生图会带入参考图。第 2 镜起可勾选「参考上一镜」，把上一镜预览图一并作为连续性参考
 - 画面预览：构图占位、本地上传/粘贴参考图、按需真实生图或本地模拟示意帧
 - 时间轴预览：固定行高缩略图条按时长比例展示节奏，列表行展示画面描述、旁白/音效摘要与起止时间，点击跳转镜头
 - 导出：Markdown 分镜表与精简 JSON 下载
-- MCP：stdio Server 提供点子、镜头、模板与导出工具，并与网页共享本地 JSON 数据
+- MCP：stdio Server 提供点子、镜头、模板与导出工具，并与网页共享本地 JSON 数据；点子级场景参考图和镜头「参考上一镜」字段可读写并随 JSON 导出
 - 模型设置：LLM 分镜生成与分镜生图独立预设、独立保存与连通性测试、WaveSpeedAI v3 异步生图（含 Seedream 5.5）与本地模拟回退
 
 > 示例数据仅用于演示，非真实客户或生产内容。

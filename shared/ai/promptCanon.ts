@@ -16,6 +16,7 @@ export type PromptLanguage = 'zh' | 'en'
 export interface PromptReferenceContext {
   characterLabels?: string[]
   styleLabel?: string
+  sceneLabel?: string
   visualStyle?: string
   speaker?: string
   allowBgm?: boolean
@@ -48,6 +49,12 @@ const STYLE_MARKERS = [
   '画面风格参考',
   'style reference',
   'visual style and color',
+]
+const SCENE_MARKERS = [
+  '场景严格参考场景参考图',
+  '场景参考图',
+  'scene reference image',
+  'scene strictly follows',
 ]
 const NO_DIALOGUE_MARKERS = ['无台词', '仅环境音', 'no dialogue', 'ambient sound only']
 
@@ -116,6 +123,11 @@ export function ensurePreciseSubtitle(
 export function buildReferenceInstruction(context: PromptReferenceContext = {}, language: PromptLanguage = 'zh'): string {
   const names = (context.characterLabels ?? []).map((item) => item.trim()).filter(Boolean)
   const styleName = context.styleLabel?.trim() || context.visualStyle?.trim()
+  const sceneNote = context.sceneLabel !== undefined
+    ? language === 'en'
+      ? "Scene strictly follows the scene reference image's layout and lighting"
+      : '场景严格参考场景参考图中的空间布局与光影'
+    : ''
   if (language === 'en') {
     const character = names.length
       ? `character appearance strictly follows the character reference image (${names.join(', ')})`
@@ -123,7 +135,7 @@ export function buildReferenceInstruction(context: PromptReferenceContext = {}, 
     const style = styleName
       ? `visual style and color tone strictly follow the style reference image (${styleName})`
       : 'visual style and color tone strictly follow the style reference image'
-    return `${character}; ${style}`
+    return sceneNote ? `${character}; ${style}; ${sceneNote}` : `${character}; ${style}`
   }
   const character = names.length
     ? `人物外观严格参考人物参考图（${names.join('、')}）`
@@ -131,7 +143,12 @@ export function buildReferenceInstruction(context: PromptReferenceContext = {}, 
   const style = styleName
     ? `画面风格与色调严格参考画风参考图（${styleName}）`
     : '画面风格与色调严格参考画风参考图'
-  return `${character}，${style}`
+  return sceneNote ? `${character}，${style}，${sceneNote}` : `${character}，${style}`
+}
+
+export function hasSceneReferenceInstruction(text: string): boolean {
+  const value = text.toLowerCase()
+  return SCENE_MARKERS.some((marker) => value.includes(marker.toLowerCase()))
 }
 
 export function hasReferenceInstruction(text: string): boolean {
@@ -175,9 +192,18 @@ export function ensureReferenceInstruction(
   language: PromptLanguage = 'zh',
 ): string {
   const trimmed = text.trim()
-  if (hasReferenceInstruction(trimmed)) return trimmed
-  const note = buildReferenceInstruction(context, language)
-  return trimmed ? `${trimmed}${language === 'en' ? '. ' : '。'}${note}` : note
+  let next = trimmed
+  if (!hasReferenceInstruction(trimmed)) {
+    const note = buildReferenceInstruction(context, language)
+    next = trimmed ? `${trimmed}${language === 'en' ? '. ' : '。'}${note}` : note
+  } else if (context.sceneLabel !== undefined && !hasSceneReferenceInstruction(trimmed)) {
+    const sceneNote =
+      language === 'en'
+        ? "Scene strictly follows the scene reference image's layout and lighting"
+        : '场景严格参考场景参考图中的空间布局与光影'
+    next = `${trimmed}${language === 'en' ? '. ' : '。'}${sceneNote}`
+  }
+  return next
 }
 
 export function ensureTimedActionScript(
@@ -267,8 +293,16 @@ export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: P
   })
   const audio = sanitizeShotAudio(shot.audio, Boolean(context.allowBgm))
   const syncedWithAudio = { ...synced, audio }
-  const recomposeZh = shouldRecomposeVideoPrompt(pair.videoPrompt, durationSec, audio)
-  const recomposeEn = shouldRecomposeVideoPrompt(pair.videoPromptEn || '', durationSec, audio)
+  const sceneMismatchZh =
+    context.sceneLabel !== undefined
+      ? !hasSceneReferenceInstruction(pair.videoPrompt)
+      : hasSceneReferenceInstruction(pair.videoPrompt)
+  const sceneMismatchEn =
+    context.sceneLabel !== undefined
+      ? !hasSceneReferenceInstruction(pair.videoPromptEn || '')
+      : hasSceneReferenceInstruction(pair.videoPromptEn || '')
+  const recomposeZh = shouldRecomposeVideoPrompt(pair.videoPrompt, durationSec, audio) || sceneMismatchZh
+  const recomposeEn = shouldRecomposeVideoPrompt(pair.videoPromptEn || '', durationSec, audio) || sceneMismatchEn
   const composed = applyComposedVideoPrompts(syncedWithAudio, context)
   return {
     ...shot,
@@ -304,7 +338,15 @@ function ensureNamedReferenceInstruction(
   const styleName = context.styleLabel?.trim()
   const missingNames = names.filter((name) => !text.includes(name))
   const missingStyle = Boolean(styleName && !text.includes(styleName))
-  if (!missingNames.length && !missingStyle) return text
+  const missingScene = context.sceneLabel !== undefined && !hasSceneReferenceInstruction(text)
+  if (!missingNames.length && !missingStyle && !missingScene) return text
+  if (!missingNames.length && !missingStyle && missingScene) {
+    const sceneNote =
+      language === 'en'
+        ? "Scene strictly follows the scene reference image's layout and lighting"
+        : '场景严格参考场景参考图中的空间布局与光影'
+    return text.trim() ? `${text.trim()}${language === 'en' ? '. ' : '。'}${sceneNote}` : sceneNote
+  }
   const namedContext = {
     ...context,
     characterLabels: missingNames.length ? missingNames : names,
@@ -324,8 +366,10 @@ export function composeExportPrompt(
   if (kind === 'image') {
     return ensureNamedReferenceInstruction(enrichImagePrompt(source, context, language), context, language)
   }
+  const sceneMismatch =
+    context.sceneLabel !== undefined ? !hasSceneReferenceInstruction(source) : hasSceneReferenceInstruction(source)
   const prompt =
-    shouldRecomposeVideoPrompt(source, shot.durationSec, shot.audio) || hasBoilerplateVideoPrompt(source)
+    shouldRecomposeVideoPrompt(source, shot.durationSec, shot.audio) || hasBoilerplateVideoPrompt(source) || sceneMismatch
       ? composeVideoPromptFromBeats(
           {
             durationSec: shot.durationSec,

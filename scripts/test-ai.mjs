@@ -263,6 +263,89 @@ try {
     'en',
   )
   assert(composedZh.includes('人物外观严格参考人物参考图（女主）'), 'composed Chinese prompt missing named character reference')
+  assert(!composedZh.includes('场景严格参考场景参考图'), 'composed Chinese prompt should omit scene reference when unset')
+  assert(!composedEn.includes('Scene strictly follows the scene reference image'), 'composed English prompt should omit scene reference when unset')
+  const composedZhScene = composeVideoPromptFromBeats(
+    {
+      durationSec: 6,
+      scale: '全景',
+      cameraMove: '推镜',
+      sceneDescription: '雨夜巷口',
+      subtitle: '女主轻声说“今晚的风，好像把旧信又吹回来了。”',
+      audio: '远处雨声',
+      beats: [
+        {
+          id: 'b1',
+          startSec: 0,
+          endSec: 3,
+          shotType: '全景',
+          cameraMove: '推镜',
+          action: '雨夜巷口纸灯笼在风里轻轻晃动',
+        },
+        {
+          id: 'b2',
+          startSec: 3,
+          endSec: 6,
+          shotType: '特写',
+          cameraMove: '静止',
+          action: '灯笼穗子停在画面中央',
+          dialogue: '女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+        },
+      ],
+    },
+    { characterLabels: ['女主'], styleLabel: '水彩夜景', sceneLabel: '雨巷' },
+    'zh',
+  )
+  const composedEnScene = composeVideoPromptFromBeats(
+    {
+      durationSec: 6,
+      scale: '全景',
+      cameraMove: '推镜',
+      sceneDescription: '雨夜巷口',
+      subtitle: '女主轻声说“今晚的风，好像把旧信又吹回来了。”',
+      audio: '远处雨声',
+      beats: [
+        {
+          id: 'b1',
+          startSec: 0,
+          endSec: 3,
+          shotType: '全景',
+          cameraMove: '推镜',
+          action: '雨夜巷口纸灯笼在风里轻轻晃动',
+        },
+      ],
+    },
+    { characterLabels: ['女主'], styleLabel: '水彩夜景', sceneLabel: '雨巷' },
+    'en',
+  )
+  assert(
+    composedZhScene.includes('场景严格参考场景参考图中的空间布局与光影'),
+    'composed Chinese prompt missing scene reference wording',
+  )
+  assert(
+    composedEnScene.includes("Scene strictly follows the scene reference image's layout and lighting"),
+    'composed English prompt missing scene reference wording',
+  )
+
+  const refsBundled = join(workdir, 'reference-images.mjs')
+  await build({
+    entryPoints: ['src/lib/referenceImages.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: refsBundled,
+  })
+  const { collectIdeaReferenceImages, mergeGenerateReferences } = await import(refsBundled)
+  const collected = collectIdeaReferenceImages({
+    characterRefs: [{ id: 'c1', label: '阿宁', imageUrl: '/api/assets/idea/char.png' }],
+    sceneRef: { imageUrl: '/api/assets/idea/scene.png', label: '雨巷' },
+    styleRef: { imageUrl: '/api/assets/idea/style.png', label: '水彩夜景' },
+  })
+  assert(collected.some((item) => item.kind === 'scene' && item.imageUrl === '/api/assets/idea/scene.png'), 'collectIdeaReferenceImages should include scene ref')
+  const mergedPrev = mergeGenerateReferences(collected, { imageUrl: '/api/assets/idea/shot-1.png' }, true)
+  assert(mergedPrev.some((item) => item.kind === 'prev-shot' && item.imageUrl === '/api/assets/idea/shot-1.png'), 'mergeGenerateReferences should append previous shot image')
+  const mergedDup = mergeGenerateReferences(collected, { imageUrl: '/api/assets/idea/scene.png' }, true)
+  assert(mergedDup.filter((item) => item.imageUrl === '/api/assets/idea/scene.png').length === 1, 'mergeGenerateReferences should dedupe identical URLs')
   assert(composedZh.includes('0-3s｜全景｜推镜'), 'composed Chinese prompt missing first beat')
   assert(composedZh.includes('3-6s｜特写｜静止'), 'composed Chinese prompt missing second beat')
   assert(composedZh.includes('今晚的风，好像把旧信又吹回来了。'), 'composed Chinese prompt missing exact dialogue')
@@ -441,6 +524,7 @@ try {
     assert(/[\u4e00-\u9fff]/.test(String(shot.imagePrompt)), `imagePrompt should default to Chinese: ${shot.imagePrompt}`)
     assert(String(shot.imagePrompt).includes('人物外观严格参考'), `imagePrompt missing character reference: ${shot.imagePrompt}`)
     assert(String(shot.imagePrompt).includes('画风参考图'), `imagePrompt missing style reference: ${shot.imagePrompt}`)
+    assert(!String(shot.videoPrompt).includes('场景严格参考场景参考图'), `videoPrompt should omit scene reference when unset: ${shot.videoPrompt}`)
     assertBeatVideoPrompt(shot, 'generated shot')
     assert(
       String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /\d+\s*-\s*\d+s/.test(String(shot.subtitle))),
@@ -466,6 +550,30 @@ try {
   assert(planLlm.payload.plan.shots.length === 6, 'llm plan should honor shotCount')
   assert(planLlm.payload.plan.targetDurationSec === 45, 'llm plan should honor targetDurationSec')
   assert(planLlm.payload.plan.pacing, 'llm plan missing pacing')
+
+  const sceneStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '雨巷旧信',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 30,
+      tags: ['短视频'],
+      templateId: 'watercolor',
+      sceneRef: { imageUrl: '/api/assets/idea-scene/scene-ref.png', label: '雨巷' },
+    }),
+  })
+  assert(sceneStoryboard.response.ok, `scene storyboard generation failed: ${JSON.stringify(sceneStoryboard.payload)}`)
+  for (const shot of sceneStoryboard.payload.shots) {
+    assert(
+      String(shot.videoPrompt).includes('场景严格参考场景参考图中的空间布局与光影'),
+      `scene storyboard videoPrompt missing scene reference: ${shot.videoPrompt}`,
+    )
+    assert(
+      String(shot.videoPromptEn || '').includes("Scene strictly follows the scene reference image's layout and lighting"),
+      `scene storyboard videoPromptEn missing scene reference: ${shot.videoPromptEn}`,
+    )
+  }
 
   const plannedStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
     method: 'POST',
@@ -521,6 +629,33 @@ try {
   assert(String(refineLlm.payload.shot.imagePromptEn || '').includes('character reference'), 'refine llm missing imagePromptEn')
   assertBeatVideoPrompt(refineLlm.payload.shot, 'refine llm')
   assert(/[“"].+[”"]/.test(String(refineLlm.payload.shot.subtitle)), 'refine llm should keep precise dialogue')
+
+  const refineScene = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '增强电影运镜',
+      idea: {
+        title: '雨巷旧信',
+        visualStyle: '水彩绘本',
+        characterLabels: ['女主'],
+        styleLabel: '水彩夜景',
+        sceneLabel: '雨巷',
+        prevShotSummary: '无',
+        nextShotSummary: '中景，书店门口',
+      },
+      shot: plannedStoryboard.payload.shots[0],
+    }),
+  })
+  assert(refineScene.response.ok, `refine scene failed: ${JSON.stringify(refineScene.payload)}`)
+  assert(
+    String(refineScene.payload.shot.videoPrompt).includes('场景严格参考场景参考图中的空间布局与光影'),
+    `refine scene videoPrompt missing scene reference: ${refineScene.payload.shot.videoPrompt}`,
+  )
+  assert(
+    String(refineScene.payload.shot.videoPromptEn || '').includes("Scene strictly follows the scene reference image's layout and lighting"),
+    `refine scene videoPromptEn missing scene reference: ${refineScene.payload.shot.videoPromptEn}`,
+  )
 
   const imageB64 = await jsonFetch('/api/ai/generate-image', {
     method: 'POST',
@@ -644,13 +779,25 @@ try {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ideaId: 'idea-seedream-edit', shotId: 'char-hero', dataUrl: TINY_PNG }),
   })
+  const sceneAsset = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'idea-seedream-edit', shotId: 'scene-ref', dataUrl: TINY_PNG }),
+  })
   const styleAsset = await jsonFetch('/api/assets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ideaId: 'idea-seedream-edit', shotId: 'style-ref', dataUrl: TINY_PNG }),
   })
+  const prevShotAsset = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'idea-seedream-edit', shotId: 'shot-prev', dataUrl: TINY_PNG }),
+  })
   assert(characterAsset.response.ok && String(characterAsset.payload.imageUrl).startsWith('/api/assets/'), 'character ref upload failed')
+  assert(sceneAsset.response.ok && String(sceneAsset.payload.imageUrl).startsWith('/api/assets/'), 'scene ref upload failed')
   assert(styleAsset.response.ok && String(styleAsset.payload.imageUrl).startsWith('/api/assets/'), 'style ref upload failed')
+  assert(prevShotAsset.response.ok && String(prevShotAsset.payload.imageUrl).startsWith('/api/assets/'), 'prev shot upload failed')
 
   const seedreamEdit = await jsonFetch('/api/ai/generate-image', {
     method: 'POST',
@@ -662,7 +809,9 @@ try {
       attachReferenceImages: true,
       referenceImages: [
         { kind: 'character', label: '阿宁', imageUrl: characterAsset.payload.imageUrl },
+        { kind: 'scene', label: '雨巷', imageUrl: sceneAsset.payload.imageUrl },
         { kind: 'style', label: '水彩夜景', imageUrl: styleAsset.payload.imageUrl },
+        { kind: 'prev-shot', label: '上一镜', imageUrl: prevShotAsset.payload.imageUrl },
       ],
     }),
   })
@@ -674,7 +823,7 @@ try {
     `Seedream edit path mismatch: ${statsAfterSeedreamEdit.lastPath}`,
   )
   assert(Array.isArray(statsAfterSeedreamEdit.lastBody?.images), 'Seedream edit should send images array')
-  assert(statsAfterSeedreamEdit.lastBody.images.length === 2, 'Seedream edit should send character and style refs')
+  assert(statsAfterSeedreamEdit.lastBody.images.length === 4, 'Seedream edit should send character, scene, style and previous-shot refs')
   assert(
     statsAfterSeedreamEdit.lastBody.images.every((item) => typeof item === 'string' && item.startsWith('data:image/')),
     'Seedream edit images should be encoded data URLs',
@@ -692,6 +841,14 @@ try {
   assert(
     String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('画面风格与色调严格参考画风参考图'),
     'Seedream edit prompt should use strict style reference wording',
+  )
+  assert(
+    String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('场景严格参考场景参考图中的空间布局与光影'),
+    'Seedream edit prompt should mention scene reference layout and lighting',
+  )
+  assert(
+    String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('画面延续上一镜的人物穿搭、场景陈设与光线连续性'),
+    'Seedream edit prompt should mention previous-shot continuity',
   )
 
   const seedreamPlainAgain = await jsonFetch('/api/ai/generate-image', {

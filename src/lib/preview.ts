@@ -48,5 +48,6 @@ export function normalizeShot(shot: Shot): Shot {
     imageUrl,
     imageSource: imageUrl ? imageSource : undefined,
     imageLabel: imageUrl && typeof shot.imageLabel === 'string' ? shot.imageLabel : undefined,
+    usePrevShotRef: typeof shot.usePrevShotRef === 'boolean' ? shot.usePrevShotRef : undefined,
   }
 }

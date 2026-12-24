@@ -58,6 +58,10 @@ export function toExportJson(idea: Idea) {
     isExample: idea.isExample ?? false,
     templateId: idea.templateId ?? null,
     templateName: idea.templateName ?? null,
+    characterRefs: idea.characterRefs ?? [],
+    sceneRef: idea.sceneRef ?? null,
+    styleRef: idea.styleRef ?? null,
+    attachReferenceImages: idea.attachReferenceImages ?? null,
     shots: reorderShots(idea.shots).map((shot) => ({
       id: shot.id,
       order: shot.order,
@@ -75,6 +79,7 @@ export function toExportJson(idea: Idea) {
       hasPreviewImage: Boolean(shot.imageUrl),
       imageSource: shot.imageSource ?? null,
       imageLabel: shot.imageLabel ?? previewStatusLabel(shot),
+      usePrevShotRef: Boolean(shot.usePrevShotRef),
     })),
   }
 }

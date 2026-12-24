@@ -28,7 +28,8 @@ import {
   saveSelectedId,
   syncSharedStore,
 } from './lib/storage'
-import { collectIdeaReferenceImages, shouldAttachReferenceImages } from './lib/referenceImages'
+import { applyComposedVideoPrompts, syncShotFromBeats } from '../shared/ai/shotBeats'
+import { collectIdeaReferenceImages, ideaPromptContext, shouldAttachReferenceImages } from './lib/referenceImages'
 import { touchIdea } from './lib/storeNormalize'
 import { applyTemplateToIdea, createCustomTemplateFromIdea, findTemplate } from './lib/templates'
 import type { Idea, IdeaFilterTag, MainView, NewIdeaForm, PromptLanguage, Shot, StyleTemplate } from './types/storyboard'
@@ -209,11 +210,7 @@ export default function App() {
       ...idea,
       shots: [
         ...shots,
-        createBlankShot(shots.length, selectedTemplate, {
-          visualStyle: selected.visualStyle,
-          characterLabels: selected.characterRefs?.map((item) => item.label),
-          styleLabel: selected.styleRef?.label,
-        }),
+        createBlankShot(shots.length, selectedTemplate, ideaPromptContext(selected)),
       ],
     }))
     setFocusedShotIndex(shots.length)
@@ -428,7 +425,20 @@ export default function App() {
               </div>
               <ReferencePanel
                 idea={selected}
-                onChange={(updater) => updateIdea(selected.id, updater)}
+                onChange={(updater) =>
+                  updateIdea(selected.id, (idea) => {
+                    const next = updater(idea)
+                    const sceneChanged =
+                      (idea.sceneRef?.imageUrl || '') !== (next.sceneRef?.imageUrl || '') ||
+                      (idea.sceneRef?.label || '') !== (next.sceneRef?.label || '')
+                    if (!sceneChanged) return next
+                    const context = ideaPromptContext(next)
+                    return {
+                      ...next,
+                      shots: next.shots.map((shot) => applyComposedVideoPrompts(syncShotFromBeats(shot), context)),
+                    }
+                  })
+                }
               />
               {(boardMode === 'focus' ? sortedShots.filter((_, index) => index === safeFocusedIndex) : sortedShots).map(
                 (shot) => {
@@ -451,6 +461,7 @@ export default function App() {
                         setPromptLang(language)
                         localStorage.setItem(PROMPT_LANG_KEY, language)
                       }}
+                      prevShot={sortedShots[index - 1] ?? null}
                       prevShotSummary={summarizeShot(sortedShots[index - 1])}
                       nextShotSummary={summarizeShot(sortedShots[index + 1])}
                       onChange={(next) => updateShot(shot.id, next)}

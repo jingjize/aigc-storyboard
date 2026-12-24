@@ -35,6 +35,7 @@ export interface Shot {
   imageUrl?: string
   imageSource?: ShotImageSource
   imageLabel?: string
+  usePrevShotRef?: boolean
 }
 
 export interface TemplatePreviewTint {
@@ -82,6 +83,11 @@ export interface StyleRef {
   label?: string
 }
 
+export interface SceneRef {
+  imageUrl: string
+  label?: string
+}
+
 export interface Idea {
   id: string
   title: string
@@ -96,6 +102,7 @@ export interface Idea {
   templateName?: string
   appliedTemplateKeywords?: AppliedTemplateKeywords
   characterRefs?: CharacterRef[]
+  sceneRef?: SceneRef | null
   styleRef?: StyleRef | null
   attachReferenceImages?: boolean
 }

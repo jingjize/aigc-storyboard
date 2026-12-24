@@ -10,6 +10,7 @@ export interface RefineShotContext {
   visualStyle: string
   characterLabels?: string[]
   styleLabel?: string
+  sceneLabel?: string
   prevShotSummary?: string
   nextShotSummary?: string
 }
@@ -60,6 +61,7 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
     visualStyle: input.idea.visualStyle,
     characterLabels: input.idea.characterLabels,
     styleLabel: input.idea.styleLabel,
+    sceneLabel: input.idea.sceneLabel,
   }
   return [
     {
@@ -73,6 +75,9 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
         'videoPrompt 按 beats 换行：第 1 行参考约束，随后每段一行 0-3s｜全景｜推镜：动作（台词：……），尾行默认写「无 BGM，保留音效：……」。英文写 No BGM, keep SFX: ...。',
         '默认不要 BGM / 背景音乐 / 配乐，仅保留环境音、拟音、动作音效。只有修改指令明确要求加 BGM/配乐时才写 BGM。',
         '必须保留人物/画风参考，以及精确台词：谁说话 + 带引号原话 + 口型提示。无台词则写无台词，仅环境音。',
+        input.idea.sceneLabel !== undefined
+          ? '已提供场景参考图，中英文 Prompt 必须写：场景严格参考场景参考图中的空间布局与光影 / Scene strictly follows the scene reference image\'s layout and lighting。'
+          : '未提供场景参考图时不要写场景参考图说明。',
         '禁止空洞套话，例如“主体进入画面并建立动作起点”“主体推进核心动作”“主体完成收束动作”。',
         '保持与前后镜头连贯，不要改成另一个故事。',
       ].join('\n'),
@@ -85,6 +90,7 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
         `视觉风格：${input.idea.visualStyle}`,
         `人物参考：${refs.characterLabels?.join('、') || '未提供具体角色名'}`,
         `画风参考：${refs.styleLabel || input.idea.visualStyle}`,
+        refs.sceneLabel !== undefined ? `场景参考：${refs.sceneLabel}` : '场景参考：未提供',
         `上一镜：${input.idea.prevShotSummary || '无'}`,
         `下一镜：${input.idea.nextShotSummary || '无'}`,
         `当前镜头：${JSON.stringify({
@@ -137,6 +143,7 @@ export function applyLocalShotRefine(input: RefineShotInput): Shot {
     visualStyle: input.idea.visualStyle,
     characterLabels: input.idea.characterLabels,
     styleLabel: input.idea.styleLabel,
+    sceneLabel: input.idea.sceneLabel,
     allowBgm: userRequestedBgm(instruction) || userRequestedBgm(input.shot.audio),
   })
 }
@@ -175,6 +182,7 @@ export function parseRefinedShot(raw: string, current: Shot, context: RefineShot
     visualStyle: context.visualStyle,
     characterLabels: context.characterLabels,
     styleLabel: context.styleLabel,
+    sceneLabel: context.sceneLabel,
     allowBgm: userRequestedBgm(instruction) || userRequestedBgm(next.audio) || userRequestedBgm(current.audio),
   })
 }

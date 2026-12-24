@@ -157,6 +157,7 @@ export async function refineShotWithFallback(input: {
     visualStyle: string
     characterLabels?: string[]
     styleLabel?: string
+    sceneLabel?: string
     prevShotSummary?: string
     nextShotSummary?: string
   }
@@ -197,6 +198,7 @@ export async function refineShotWithFallback(input: {
         imageUrl: input.shot.imageUrl,
         imageSource: input.shot.imageSource,
         imageLabel: input.shot.imageLabel,
+        usePrevShotRef: input.shot.usePrevShotRef,
       },
       source: payload.source === 'llm' ? 'llm' : 'mock',
     }
@@ -252,7 +254,7 @@ export async function generateIdeaWithAiFallback(
 }
 
 export interface GenerateImageReference {
-  kind: 'character' | 'style'
+  kind: 'character' | 'scene' | 'style' | 'prev-shot'
   label?: string
   imageUrl: string
 }

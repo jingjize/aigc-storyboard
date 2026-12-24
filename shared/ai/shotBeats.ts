@@ -7,6 +7,7 @@ export type BeatPromptLanguage = 'zh' | 'en'
 export interface BeatPromptContext {
   characterLabels?: string[]
   styleLabel?: string
+  sceneLabel?: string
   visualStyle?: string
 }
 
@@ -218,6 +219,12 @@ function formatDialogue(dialogue: string | undefined, language: BeatPromptLangua
 export function buildBeatReferenceLine(context: BeatPromptContext = {}, language: BeatPromptLanguage = 'zh'): string {
   const names = (context.characterLabels ?? []).map((item) => item.trim()).filter(Boolean)
   const styleName = context.styleLabel?.trim() || context.visualStyle?.trim()
+  const sceneNote =
+    context.sceneLabel !== undefined
+      ? language === 'en'
+        ? "Scene strictly follows the scene reference image's layout and lighting"
+        : '场景严格参考场景参考图中的空间布局与光影'
+      : ''
   if (language === 'en') {
     const character = names.length
       ? `character appearance strictly follows the character reference image (${names.join(', ')})`
@@ -225,7 +232,7 @@ export function buildBeatReferenceLine(context: BeatPromptContext = {}, language
     const style = styleName
       ? `visual style and color tone strictly follow the style reference image (${styleName})`
       : 'visual style and color tone strictly follow the style reference image'
-    return `${character}; ${style}`
+    return sceneNote ? `${character}; ${style}; ${sceneNote}` : `${character}; ${style}`
   }
   const character = names.length
     ? `人物外观严格参考人物参考图（${names.join('、')}）`
@@ -233,7 +240,7 @@ export function buildBeatReferenceLine(context: BeatPromptContext = {}, language
   const style = styleName
     ? `画面风格与色调严格参考画风参考图（${styleName}）`
     : '画面风格与色调严格参考画风参考图'
-  return `${character}，${style}`
+  return sceneNote ? `${character}，${style}，${sceneNote}` : `${character}，${style}`
 }
 
 export function composeVideoPromptFromBeats(

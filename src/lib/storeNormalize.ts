@@ -1,6 +1,6 @@
 import { MOCK_IDEAS } from '../data/mockIdeas'
 import { enrichShotPrompts } from '../../shared/ai/promptCanon'
-import type { CharacterRef, Idea, IdeaTag, StyleRef, StyleTemplate } from '../types/storyboard'
+import type { CharacterRef, Idea, IdeaTag, SceneRef, StyleRef, StyleTemplate } from '../types/storyboard'
 import { normalizeShot } from './preview'
 
 const MAX_CHARACTER_REFS = 8
@@ -30,6 +30,18 @@ function normalizeCharacterRefs(value: unknown): CharacterRef[] | undefined {
     .filter((item): item is CharacterRef => Boolean(item))
     .slice(0, MAX_CHARACTER_REFS)
   return refs.length ? refs : undefined
+}
+
+function normalizeSceneRef(value: unknown): SceneRef | null | undefined {
+  if (value == null) return value === null ? null : undefined
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Partial<SceneRef>
+  const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+  if (!imageUrl) return undefined
+  return {
+    imageUrl,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined,
+  }
 }
 
 function normalizeStyleRef(value: unknown): StyleRef | null | undefined {
@@ -63,10 +75,12 @@ export function normalizeIdeas(ideas: Idea[]): Idea[] {
             visualStyle: idea.visualStyle,
             characterLabels: idea.characterRefs?.map((item) => item.label),
             styleLabel: idea.styleRef?.label,
+            sceneLabel: idea.sceneRef?.imageUrl ? idea.sceneRef.label?.trim() || '场景' : undefined,
           })
         })
       : [],
     characterRefs: normalizeCharacterRefs(idea.characterRefs),
+    sceneRef: normalizeSceneRef(idea.sceneRef),
     styleRef: normalizeStyleRef(idea.styleRef),
     attachReferenceImages: typeof idea.attachReferenceImages === 'boolean' ? idea.attachReferenceImages : undefined,
   }))

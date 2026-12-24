@@ -4,7 +4,7 @@ import { createBlankShot, createIdeaFromForm, reorderShots } from '../src/lib/ge
 import { toExportJson, toMarkdown } from '../src/lib/exportMarkdown'
 import { applyTemplateKeywords, applyTemplateToIdea, findTemplate, listTemplates } from '../src/lib/templates'
 import { touchIdea } from '../src/lib/storeNormalize'
-import type { CameraMove, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../src/types/storyboard'
+import type { CameraMove, CharacterRef, Idea, IdeaTag, NewIdeaForm, SceneRef, Shot, ShotScale, StyleRef, StyleTemplate } from '../src/types/storyboard'
 import { readSharedStore, updateSharedStore } from '../shared/sharedStore'
 
 const SCALES: ShotScale[] = ['特写', '近景', '中景', '全景', '远景', '大远景']
@@ -54,6 +54,7 @@ function publicShot(shot: Shot) {
     hasPreviewImage: Boolean(shot.imageUrl),
     imageSource: shot.imageSource ?? null,
     imageLabel: shot.imageLabel ?? null,
+    usePrevShotRef: Boolean(shot.usePrevShotRef),
   }
 }
 
@@ -63,6 +64,7 @@ function publicIdea(idea: Idea) {
     createdAt: idea.createdAt,
     appliedTemplateKeywords: idea.appliedTemplateKeywords ?? null,
     characterRefs: idea.characterRefs ?? [],
+    sceneRef: idea.sceneRef ?? null,
     styleRef: idea.styleRef ?? null,
     attachReferenceImages: idea.attachReferenceImages ?? null,
     shots: reorderShots(idea.shots).map(publicShot),
@@ -116,6 +118,49 @@ export function getIdea(ideaId: string) {
   return { idea: publicIdea(requireIdea(ideaId)) }
 }
 
+function normalizeCharacterRefs(value: unknown): CharacterRef[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const refs = value
+    .map((item, index) => {
+      if (!item || typeof item !== 'object') return null
+      const raw = item as Partial<CharacterRef>
+      const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+      if (!imageUrl) return null
+      return {
+        id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `char-${index + 1}`,
+        label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : `角色 ${index + 1}`,
+        imageUrl,
+      }
+    })
+    .filter((item): item is CharacterRef => Boolean(item))
+    .slice(0, 8)
+  return refs.length ? refs : undefined
+}
+
+function normalizeSceneRef(value: unknown): SceneRef | null | undefined {
+  if (value == null) return value === null ? null : undefined
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Partial<SceneRef>
+  const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+  if (!imageUrl) return undefined
+  return {
+    imageUrl,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined,
+  }
+}
+
+function normalizeStyleRef(value: unknown): StyleRef | null | undefined {
+  if (value == null) return value === null ? null : undefined
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Partial<StyleRef>
+  const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+  if (!imageUrl) return undefined
+  return {
+    imageUrl,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined,
+  }
+}
+
 export function createIdea(input: {
   title: string
   tags?: IdeaTag[]
@@ -123,6 +168,10 @@ export function createIdea(input: {
   targetDurationSec?: number
   templateId?: string
   shots?: Array<Partial<Shot>>
+  characterRefs?: CharacterRef[]
+  sceneRef?: SceneRef | null
+  styleRef?: StyleRef | null
+  attachReferenceImages?: boolean
 }) {
   const store = readSharedStore()
   const template = findTemplate(input.templateId, store.customTemplates)
@@ -145,13 +194,43 @@ export function createIdea(input: {
       shots: input.shots.map((shot, index) => normalizeIncomingShot(shot, index, template)),
     }
   }
-  idea = touchIdea(idea)
+  idea = touchIdea({
+    ...idea,
+    characterRefs: normalizeCharacterRefs(input.characterRefs) ?? idea.characterRefs,
+    sceneRef: input.sceneRef === undefined ? idea.sceneRef : normalizeSceneRef(input.sceneRef) ?? null,
+    styleRef: input.styleRef === undefined ? idea.styleRef : normalizeStyleRef(input.styleRef) ?? null,
+    attachReferenceImages:
+      typeof input.attachReferenceImages === 'boolean' ? input.attachReferenceImages : idea.attachReferenceImages,
+  })
 
   updateSharedStore((current) => ({
     ...current,
     ideas: [idea, ...current.ideas],
   }))
   return { idea: publicIdea(idea) }
+}
+
+export function updateIdea(input: {
+  ideaId: string
+  characterRefs?: CharacterRef[]
+  sceneRef?: SceneRef | null
+  styleRef?: StyleRef | null
+  attachReferenceImages?: boolean
+}) {
+  const idea = requireIdea(input.ideaId)
+  const nextIdea = touchIdea({
+    ...idea,
+    characterRefs: input.characterRefs === undefined ? idea.characterRefs : normalizeCharacterRefs(input.characterRefs),
+    sceneRef: input.sceneRef === undefined ? idea.sceneRef : normalizeSceneRef(input.sceneRef) ?? null,
+    styleRef: input.styleRef === undefined ? idea.styleRef : normalizeStyleRef(input.styleRef) ?? null,
+    attachReferenceImages:
+      typeof input.attachReferenceImages === 'boolean' ? input.attachReferenceImages : idea.attachReferenceImages,
+  })
+  updateSharedStore((store) => ({
+    ...store,
+    ideas: store.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
+  }))
+  return { idea: publicIdea(nextIdea) }
 }
 
 export function updateShot(input: {
@@ -167,6 +246,7 @@ export function updateShot(input: {
   imagePromptEn?: string
   videoPromptEn?: string
   subtitle?: string
+  usePrevShotRef?: boolean
 }) {
   const idea = requireIdea(input.ideaId)
   const shots = reorderShots(idea.shots)
@@ -190,6 +270,7 @@ export function updateShot(input: {
     imagePromptEn: input.imagePromptEn ?? current.imagePromptEn,
     videoPromptEn: input.videoPromptEn ?? current.videoPromptEn,
     subtitle: input.subtitle ?? current.subtitle,
+    usePrevShotRef: typeof input.usePrevShotRef === 'boolean' ? input.usePrevShotRef : current.usePrevShotRef,
     beats:
       input.scale || input.cameraMove || input.durationSec || input.sceneDescription || input.subtitle
         ? undefined

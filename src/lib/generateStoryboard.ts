@@ -235,7 +235,7 @@ export function totalDuration(shots: Shot[]): number {
 export function createBlankShot(
   order: number,
   styleTemplate?: StyleTemplate,
-  references?: { characterLabels?: string[]; styleLabel?: string; visualStyle?: string },
+  references?: { characterLabels?: string[]; styleLabel?: string; sceneLabel?: string; visualStyle?: string },
 ): Shot {
   const recommended = styleTemplate?.recommendedShots[order % (styleTemplate.recommendedShots.length || 1)]
   const imagePrompt = '新镜头，电影感，主体清晰，戏剧光 --ar 16:9'
@@ -277,6 +277,7 @@ export function createBlankShot(
       visualStyle: references?.visualStyle || styleTemplate?.visualStyle,
       characterLabels: references?.characterLabels,
       styleLabel: references?.styleLabel,
+      sceneLabel: references?.sceneLabel,
     },
   )
   if (!styleTemplate) return enriched

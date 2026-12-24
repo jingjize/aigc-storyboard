@@ -13,6 +13,7 @@ import {
   readIdeasResource,
   readTemplatesResource,
   saveCustomTemplate,
+  updateIdea,
   updateShot,
 } from './operations'
 
@@ -117,6 +118,12 @@ function createServer() {
         targetDurationSec: z.number().int().min(15).max(180).optional(),
         templateId: z.string().optional().describe('风格模板 ID，例如 live2d、plush-doll'),
         shots: z.array(shotInputSchema).optional().describe('可选精细分镜；不传则本地模拟生成 4–6 镜'),
+        characterRefs: z
+          .array(z.object({ id: z.string().optional(), label: z.string().optional(), imageUrl: z.string() }))
+          .optional(),
+        sceneRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        styleRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        attachReferenceImages: z.boolean().optional(),
       },
     },
     async (args) => {
@@ -146,11 +153,37 @@ function createServer() {
         imagePromptEn: z.string().optional(),
         videoPromptEn: z.string().optional(),
         subtitle: z.string().optional(),
+        usePrevShotRef: z.boolean().optional().describe('第 2 镜起是否在生图时参考上一镜画面'),
       },
     },
     async (args) => {
       try {
         return jsonResult(updateShot(args))
+      } catch (error) {
+        return errorResult(error)
+      }
+    },
+  )
+
+  server.registerTool(
+    'update_idea',
+    {
+      title: '更新点子参考图 / Update idea references',
+      description:
+        '更新点子级人物参考图、场景参考图、画面风格参考图，以及是否在生图时附带参考图。Update idea-level character, scene, and style reference images.',
+      inputSchema: {
+        ideaId: z.string().min(1),
+        characterRefs: z
+          .array(z.object({ id: z.string().optional(), label: z.string().optional(), imageUrl: z.string() }))
+          .optional(),
+        sceneRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        styleRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        attachReferenceImages: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        return jsonResult(updateIdea(args))
       } catch (error) {
         return errorResult(error)
       }

@@ -4,6 +4,7 @@ import type { Shot, TemplatePreviewTint } from '../types/storyboard'
 import { fetchAiConfig, generateShotImage, uploadShotAsset, type GenerateImageReference } from '../lib/aiClient'
 import { compressImageBlob, generateMockFrame } from '../lib/imagePreview'
 import { clearShotPreview, previewStatusLabel } from '../lib/preview'
+import { mergeGenerateReferences } from '../lib/referenceImages'
 import { CompositionPlaceholder } from './CompositionPlaceholder'
 
 interface ShotPreviewProps {
@@ -19,6 +20,7 @@ interface ShotPreviewProps {
   attachReferenceImages: boolean
   referenceImages: GenerateImageReference[]
   promptLang: PromptLanguage
+  prevShot?: Shot | null
 }
 
 export function ShotPreview({
@@ -34,6 +36,7 @@ export function ShotPreview({
   attachReferenceImages,
   referenceImages,
   promptLang,
+  prevShot,
 }: ShotPreviewProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const shotRef = useRef(shot)
@@ -138,17 +141,34 @@ export function ShotPreview({
         return
       }
 
-      const generated = await generateShotImage(
-        composeExportPrompt('image', shotRef.current, {
-          visualStyle,
-          characterLabels: referenceImages.filter((item) => item.kind === 'character').map((item) => item.label || '').filter(Boolean),
-          styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
-        }, promptLang),
+      const sceneRef = referenceImages.find((item) => item.kind === 'scene')
+      const generateRefs = mergeGenerateReferences(
+        attachReferenceImages ? referenceImages : [],
+        prevShot,
+        Boolean(shotRef.current.usePrevShotRef),
+      )
+      let prompt = composeExportPrompt(
+        'image',
+        shotRef.current,
         {
+          visualStyle,
+          characterLabels: referenceImages
+            .filter((item) => item.kind === 'character')
+            .map((item) => item.label || '')
+            .filter(Boolean),
+          styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
+          sceneLabel: sceneRef ? sceneRef.label || '场景' : undefined,
+        },
+        promptLang,
+      )
+      if (generateRefs.some((item) => item.kind === 'prev-shot') && !prompt.includes('延续上一镜')) {
+        prompt = `${prompt}${promptLang === 'en' ? '. Continue the previous shot wardrobe, set dressing, and lighting.' : '。画面延续上一镜的人物穿搭、场景陈设与光线连续性'}`
+      }
+      const generated = await generateShotImage(prompt, {
         ideaId,
         shotId: shotRef.current.id,
-        attachReferenceImages,
-        referenceImages: attachReferenceImages ? referenceImages : [],
+        attachReferenceImages: generateRefs.length > 0,
+        referenceImages: generateRefs,
       })
       const imageUrl = generated.imageUrl.startsWith('/api/assets/')
         ? generated.imageUrl
@@ -245,6 +265,41 @@ export function ShotPreview({
               </>
             )}
           </div>
+          {index > 0 && (
+            <label
+              className={`flex items-start gap-2 text-[10px] leading-relaxed ${
+                prevShot?.imageUrl ? 'text-ink' : 'text-muted'
+              }`}
+              data-prev-shot-ref=""
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={Boolean(shot.usePrevShotRef) && Boolean(prevShot?.imageUrl)}
+                disabled={!prevShot?.imageUrl}
+                onChange={(event) => onChange({ ...shot, usePrevShotRef: event.target.checked })}
+              />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5">
+                  参考上一镜
+                  {prevShot?.imageUrl && (
+                    <img
+                      src={prevShot.imageUrl}
+                      alt={`第 ${index} 镜画面`}
+                      className="h-5 w-8 border border-line object-cover"
+                    />
+                  )}
+                </span>
+                <span className="block text-muted">
+                  {prevShot?.imageUrl
+                    ? shot.usePrevShotRef
+                      ? `将携带第 ${index} 镜画面`
+                      : `上一镜已有画面，勾选后生图会带入第 ${index} 镜`
+                    : '需先有上一镜画面'}
+                </span>
+              </span>
+            </label>
+          )}
           <p className="text-[10px] leading-relaxed text-muted">
             {previewStatusLabel(shot)}
             {(hovered || focused) && ' · 聚焦或悬停后可 Ctrl/Cmd+V 粘贴图片'}

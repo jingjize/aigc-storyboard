@@ -207,6 +207,15 @@ export function migrateStoreAssets(store: StoryboardStore): { store: StoryboardS
         })
       : idea.characterRefs
 
+    let sceneRef = idea.sceneRef
+    if (sceneRef?.imageUrl) {
+      const migrated = migrateBitmapUrl(sceneRef.imageUrl, idea.id, 'scene-ref')
+      if (migrated) {
+        changed = true
+        sceneRef = { ...sceneRef, imageUrl: migrated }
+      }
+    }
+
     let styleRef = idea.styleRef
     if (styleRef?.imageUrl) {
       const migrated = migrateBitmapUrl(styleRef.imageUrl, idea.id, 'style-ref')
@@ -216,7 +225,7 @@ export function migrateStoreAssets(store: StoryboardStore): { store: StoryboardS
       }
     }
 
-    return { ...idea, shots, characterRefs, styleRef }
+    return { ...idea, shots, characterRefs, sceneRef, styleRef }
   })
 
   return {

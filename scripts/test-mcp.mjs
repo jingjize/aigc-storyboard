@@ -46,6 +46,7 @@ const expectedTools = [
   'list_ideas',
   'list_templates',
   'save_custom_template',
+  'update_idea',
   'update_shot',
 ]
 if (JSON.stringify(toolNames) !== JSON.stringify(expectedTools)) {
@@ -114,6 +115,34 @@ if (updated.shot.scale !== '特写' || updated.shot.subtitle !== '先看表情�
   throw new Error('update_shot did not persist shot edits')
 }
 
+const withScene = parseTool(
+  await client.callTool({
+    name: 'update_idea',
+    arguments: {
+      ideaId: created.idea.id,
+      sceneRef: { imageUrl: '/api/assets/mcp-scene/scene-ref.png', label: '雨巷' },
+      attachReferenceImages: true,
+    },
+  }),
+)
+if (withScene.idea.sceneRef?.imageUrl !== '/api/assets/mcp-scene/scene-ref.png' || withScene.idea.sceneRef?.label !== '雨巷') {
+  throw new Error('update_idea did not persist sceneRef')
+}
+
+const chained = parseTool(
+  await client.callTool({
+    name: 'update_shot',
+    arguments: {
+      ideaId: created.idea.id,
+      shotIndex: 1,
+      usePrevShotRef: true,
+    },
+  }),
+)
+if (chained.shot.usePrevShotRef !== true) {
+  throw new Error('update_shot did not persist usePrevShotRef')
+}
+
 parseTool(
   await client.callTool({
     name: 'apply_template',
@@ -150,6 +179,12 @@ if (markdownText.includes('data:image') || markdownText.includes('base64') || js
 }
 if (!markdownText.includes('**风格模板**：毛绒玩偶')) {
   throw new Error('markdown export missing applied template name')
+}
+if (!jsonText.includes('sceneRef') || !jsonText.includes('/api/assets/mcp-scene/scene-ref.png')) {
+  throw new Error('json export missing sceneRef')
+}
+if (!jsonText.includes('usePrevShotRef')) {
+  throw new Error('json export missing usePrevShotRef')
 }
 
 if (!existsSync(dataPath)) throw new Error('MCP server did not write .storyboard-data.json')

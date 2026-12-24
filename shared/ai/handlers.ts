@@ -28,40 +28,57 @@ interface GenerateImageReference {
   imageUrl?: string
 }
 
-function normalizeGenerateReferences(value: unknown): Array<{ kind: 'character' | 'style'; label: string; imageUrl: string }> {
+type GenerateRefKind = 'character' | 'scene' | 'style' | 'prev-shot'
+
+function normalizeGenerateReferences(
+  value: unknown,
+): Array<{ kind: GenerateRefKind; label: string; imageUrl: string }> {
   if (!Array.isArray(value)) return []
-  return value
-    .map((item) => {
-      if (!item || typeof item !== 'object') return null
-      const raw = item as GenerateImageReference
-      const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
-      if (!imageUrl) return null
-      const kind = raw.kind === 'style' ? 'style' : 'character'
-      const label =
-        typeof raw.label === 'string' && raw.label.trim()
-          ? raw.label.trim()
-          : kind === 'style'
-            ? '画面风格'
-            : '角色'
-      return { kind, label, imageUrl }
-    })
-    .filter((item): item is { kind: 'character' | 'style'; label: string; imageUrl: string } => Boolean(item))
-    .slice(0, MAX_REFERENCE_IMAGES)
+  const refs: Array<{ kind: GenerateRefKind; label: string; imageUrl: string }> = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const raw = item as GenerateImageReference
+    const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+    if (!imageUrl || seen.has(imageUrl)) continue
+    const kind: GenerateRefKind =
+      raw.kind === 'style' || raw.kind === 'scene' || raw.kind === 'prev-shot' ? raw.kind : 'character'
+    const label =
+      typeof raw.label === 'string' && raw.label.trim()
+        ? raw.label.trim()
+        : kind === 'style'
+          ? '画面风格'
+          : kind === 'scene'
+            ? '场景'
+            : kind === 'prev-shot'
+              ? '上一镜'
+              : '角色'
+    seen.add(imageUrl)
+    refs.push({ kind, label, imageUrl })
+    if (refs.length >= MAX_REFERENCE_IMAGES) break
+  }
+  return refs
 }
 
 function appendReferenceNotes(
   prompt: string,
-  refs: Array<{ kind: 'character' | 'style'; label: string }>,
+  refs: Array<{ kind: GenerateRefKind; label: string }>,
 ): string {
   const characters = refs.filter((item) => item.kind === 'character').map((item) => item.label)
+  const scenes = refs.filter((item) => item.kind === 'scene').map((item) => item.label)
   const styles = refs.filter((item) => item.kind === 'style').map((item) => item.label)
+  const hasPrevShot = refs.some((item) => item.kind === 'prev-shot')
   const notes: string[] = []
   if (characters.length) notes.push(`人物外观严格参考人物参考图（${characters.join('、')}）`)
+  if (scenes.length) {
+    notes.push('场景严格参考场景参考图中的空间布局与光影，遵循场景参考图的空间结构、陈设与光线氛围')
+  }
   if (styles.length) notes.push(`画面风格与色调严格参考画风参考图（${styles.join('、')}）`)
+  if (hasPrevShot) notes.push('画面延续上一镜的人物穿搭、场景陈设与光线连续性')
   if (!notes.length) return prompt
   const missing = notes.filter((note) => !prompt.includes(note))
   if (!missing.length) return prompt
-  return `${prompt}\n${missing.join('，')}。请保持角色外形与画面风格一致，输出 16:9 分镜画面。`
+  return `${prompt}\n${missing.join('，')}。请保持角色外形、场景结构与画面风格一致，输出 16:9 分镜画面。`
 }
 
 const IDEA_TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
@@ -268,10 +285,15 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
     const bodyRefs = body as Partial<NewIdeaForm> & {
       characterRefs?: Array<{ label?: string }>
       styleRef?: { label?: string } | null
+      sceneRef?: { label?: string; imageUrl?: string } | null
     }
     const characterLabels = Array.isArray(bodyRefs.characterRefs)
       ? bodyRefs.characterRefs.map((item) => (typeof item?.label === 'string' ? item.label : '')).filter(Boolean)
       : []
+    const sceneLabel =
+      bodyRefs.sceneRef && typeof bodyRefs.sceneRef === 'object' && typeof bodyRefs.sceneRef.imageUrl === 'string' && bodyRefs.sceneRef.imageUrl.trim()
+        ? bodyRefs.sceneRef.label?.trim() || '场景'
+        : undefined
     const content = await createChatCompletion(
       runtime.llm,
       buildStoryboardMessages({
@@ -287,6 +309,7 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
         template,
         characterLabels,
         styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
+        sceneLabel,
       }),
     )
     const shots = parseStoryboardContent(content, {
@@ -298,6 +321,7 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
       references: {
         characterLabels,
         styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
+        sceneLabel,
         visualStyle,
         allowBgm: userRequestedBgm(
           [concept, title, body.characterNotes, body.styleNotes].filter((item) => typeof item === 'string').join('\n'),
@@ -326,6 +350,7 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
         visualStyle?: string
         characterLabels?: string[]
         styleLabel?: string
+        sceneLabel?: string
         prevShotSummary?: string
         nextShotSummary?: string
       }
@@ -349,6 +374,7 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
         ? body.idea.characterLabels.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
         : [],
       styleLabel: typeof body.idea?.styleLabel === 'string' ? body.idea.styleLabel : undefined,
+      sceneLabel: typeof body.idea?.sceneLabel === 'string' ? body.idea.sceneLabel : undefined,
       prevShotSummary: typeof body.idea?.prevShotSummary === 'string' ? body.idea.prevShotSummary : summarizeShot(body.prevShot),
       nextShotSummary: typeof body.idea?.nextShotSummary === 'string' ? body.idea.nextShotSummary : summarizeShot(body.nextShot),
     }
