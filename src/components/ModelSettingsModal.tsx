@@ -12,44 +12,50 @@ interface ModelSettingsModalProps {
   onClose: () => void
 }
 
-const PRESETS = [
+const LLM_PRESETS = [
+  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'siliconflow', name: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
+  { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+] as const
+
+const IMAGE_PRESETS = [
   {
     id: 'openai',
     name: 'OpenAI',
-    llm: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-    image: { baseUrl: 'https://api.openai.com/v1', model: 'dall-e-3' },
+    provider: 'openai' as const,
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'dall-e-3',
   },
   {
-    id: 'deepseek',
-    name: 'DeepSeek',
-    llm: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-    image: { baseUrl: 'https://api.siliconflow.cn/v1', model: 'black-forest-labs/FLUX.1-schnell' },
-  },
-  {
-    id: 'siliconflow',
-    name: '硅基流动',
-    llm: { baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
-    image: { baseUrl: 'https://api.siliconflow.cn/v1', model: 'black-forest-labs/FLUX.1-schnell' },
+    id: 'siliconflow-flux',
+    name: '硅基流动 FLUX',
+    provider: 'openai' as const,
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'black-forest-labs/FLUX.1-schnell',
   },
   {
     id: 'openrouter',
     name: 'OpenRouter',
-    llm: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
-    image: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/dall-e-3' },
+    provider: 'openai' as const,
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'openai/dall-e-3',
+  },
+  {
+    id: 'wavespeed-z-image',
+    name: 'WaveSpeedAI · z-image/turbo',
+    provider: 'wavespeed' as const,
+    baseUrl: 'https://api.wavespeed.ai/api/v3',
+    model: 'wavespeed-ai/z-image/turbo',
+  },
+  {
+    id: 'wavespeed-seedream',
+    name: 'WaveSpeedAI · Seedream 5.5',
+    provider: 'wavespeed' as const,
+    baseUrl: 'https://api.wavespeed.ai/api/v3',
+    model: 'bytedance/seedream-v5.5',
   },
 ] as const
-
-const WAVESPEED_PRESET = {
-  provider: 'wavespeed' as const,
-  baseUrl: 'https://api.wavespeed.ai/api/v3',
-  model: 'wavespeed-ai/z-image/turbo',
-}
-
-const WAVESPEED_SEEDREAM_PRESET = {
-  provider: 'wavespeed' as const,
-  baseUrl: 'https://api.wavespeed.ai/api/v3',
-  model: 'bytedance/seedream-v5.5',
-}
 
 const EMPTY_DRAFT = {
   llm: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' },
@@ -60,10 +66,12 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
   const [config, setConfig] = useState<AiPublicConfig | null>(null)
   const [backendReady, setBackendReady] = useState(true)
   const [draft, setDraft] = useState(EMPTY_DRAFT)
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState<'llm' | 'image' | null>(null)
   const [testing, setTesting] = useState<'llm' | 'image' | null>(null)
-  const [feedback, setFeedback] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [llmFeedback, setLlmFeedback] = useState<string | null>(null)
+  const [llmError, setLlmError] = useState<string | null>(null)
+  const [imageFeedback, setImageFeedback] = useState<string | null>(null)
+  const [imageError, setImageError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -94,61 +102,96 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
 
   if (!open) return null
 
-  const applyPreset = (preset: (typeof PRESETS)[number]) => {
-    setDraft((prev) => ({
-      llm: { ...prev.llm, ...preset.llm },
-      image: { ...prev.image, ...preset.image, provider: 'openai' },
-    }))
-    setFeedback(`已填入 ${preset.name} 预设，请补全 API Key 后保存。`)
-  }
-
-  const applyWaveSpeedPreset = (preset: typeof WAVESPEED_PRESET, label: string) => {
+  const applyLlmPreset = (preset: (typeof LLM_PRESETS)[number]) => {
     setDraft((prev) => ({
       ...prev,
-      image: { ...prev.image, ...preset },
+      llm: { ...prev.llm, baseUrl: preset.baseUrl, model: preset.model },
     }))
-    setFeedback(`已填入 ${label} 预设，请补全 API Key 后保存。`)
+    setLlmError(null)
+    setLlmFeedback(`已填入 ${preset.name} LLM 预设，请补全 API Key 后保存。`)
   }
 
-  const handleSave = async () => {
-    setSaving(true)
-    setError(null)
+  const applyImagePreset = (preset: (typeof IMAGE_PRESETS)[number]) => {
+    setDraft((prev) => ({
+      ...prev,
+      image: {
+        ...prev.image,
+        provider: preset.provider,
+        baseUrl: preset.baseUrl,
+        model: preset.model,
+      },
+    }))
+    setImageError(null)
+    setImageFeedback(`已填入 ${preset.name} 生图预设，请补全 API Key 后保存。`)
+  }
+
+  const handleSaveLlm = async () => {
+    setSaving('llm')
+    setLlmError(null)
     try {
-      const saved = await saveAiConfig(draft)
+      const saved = await saveAiConfig({ llm: draft.llm })
       setConfig(saved)
-      setDraft((prev) => ({
-        llm: { ...prev.llm, apiKey: '' },
-        image: { ...prev.image, apiKey: '' },
-      }))
-      setFeedback('模型配置已保存到本地文件，页面不会回传明文 Key。')
+      setDraft((prev) => ({ ...prev, llm: { ...prev.llm, apiKey: '' } }))
+      setLlmFeedback('LLM 配置已保存到本地文件，页面不会回传明文 Key。')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败')
+      setLlmError(err instanceof Error ? err.message : 'LLM 保存失败')
     } finally {
-      setSaving(false)
+      setSaving(null)
     }
   }
 
-  const handleTest = async (target: 'llm' | 'image') => {
-    setTesting(target)
-    setError(null)
+  const handleSaveImage = async () => {
+    setSaving('image')
+    setImageError(null)
     try {
-      if (draft.llm.apiKey || draft.image.apiKey || draft.llm.baseUrl || draft.image.baseUrl) {
-        const saved = await saveAiConfig(draft)
-        setConfig(saved)
-        setDraft((prev) => ({
-          llm: { ...prev.llm, apiKey: '' },
-          image: { ...prev.image, apiKey: '' },
-        }))
-      }
-      const result = await testAiConnectivity(target)
-      const item = result.results[target]
+      const saved = await saveAiConfig({ image: draft.image })
+      setConfig(saved)
+      setDraft((prev) => ({ ...prev, image: { ...prev.image, apiKey: '' } }))
+      setImageFeedback('生图配置已保存到本地文件，页面不会回传明文 Key。')
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : '生图保存失败')
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  const handleTestLlm = async () => {
+    setTesting('llm')
+    setLlmError(null)
+    try {
+      const saved = await saveAiConfig({ llm: draft.llm })
+      setConfig(saved)
+      setDraft((prev) => ({ ...prev, llm: { ...prev.llm, apiKey: '' } }))
+      const result = await testAiConnectivity('llm')
+      const item = result.results.llm
       if (!item?.ok) {
-        setError(item?.message || '连通性测试失败')
+        setLlmError(item?.message || 'LLM 连通性测试失败')
         return
       }
-      setFeedback(item.message)
+      setLlmFeedback(item.message)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '连通性测试失败')
+      setLlmError(err instanceof Error ? err.message : 'LLM 连通性测试失败')
+    } finally {
+      setTesting(null)
+    }
+  }
+
+  const handleTestImage = async () => {
+    setTesting('image')
+    setImageError(null)
+    try {
+      const saved = await saveAiConfig({ image: draft.image })
+      setConfig(saved)
+      setDraft((prev) => ({ ...prev, image: { ...prev.image, apiKey: '' } }))
+      const result = await testAiConnectivity('image')
+      const item = result.results.image
+      if (!item?.ok) {
+        setImageError(item?.message || '生图连通性测试失败')
+        return
+      }
+      setImageFeedback(item.message)
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : '生图连通性测试失败')
     } finally {
       setTesting(null)
     }
@@ -168,7 +211,7 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
             模型设置
           </h2>
           <p className="mt-1 text-sm text-muted">
-            配置 OpenAI 兼容的 LLM，以及 OpenAI 兼容或 WaveSpeedAI v3 生图服务。Key 只保存在本地服务端文件，不会写进前端代码。
+            LLM 分镜生成与分镜生图分开配置、分开保存。Key 只保存在本地服务端文件，不会写进前端代码。
           </p>
         </div>
 
@@ -179,82 +222,123 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
             </p>
           )}
 
-          <div className="border border-line bg-[#fffaf2] p-4">
-            <h3 className="text-sm text-ink">常见厂商预设</h3>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => applyPreset(preset)}
-                  className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent"
-                >
-                  {preset.name}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => applyWaveSpeedPreset(WAVESPEED_PRESET, 'WaveSpeedAI')}
-                className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent"
-              >
-                WaveSpeedAI
-              </button>
-              <button
-                type="button"
-                onClick={() => applyWaveSpeedPreset(WAVESPEED_SEEDREAM_PRESET, 'WaveSpeedAI · Seedream 5.5')}
-                className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent"
-              >
-                WaveSpeedAI · Seedream 5.5
-              </button>
-            </div>
-          </div>
-
           <EndpointFields
             title="LLM 分镜生成"
             hint="POST {baseUrl}/chat/completions"
             status={config?.llm}
             draft={draft.llm}
+            presets={LLM_PRESETS}
+            saving={saving === 'llm'}
             testing={testing === 'llm'}
             disabled={!backendReady}
+            feedback={llmFeedback}
+            error={llmError}
+            onApplyPreset={applyLlmPreset}
             onChange={(next) => setDraft((prev) => ({ ...prev, llm: next }))}
-            onTest={() => void handleTest('llm')}
+            onSave={() => void handleSaveLlm()}
+            onTest={() => void handleTestLlm()}
           />
           <ImageEndpointFields
             status={config?.image}
             draft={draft.image}
+            presets={IMAGE_PRESETS}
+            saving={saving === 'image'}
             testing={testing === 'image'}
             disabled={!backendReady}
+            feedback={imageFeedback}
+            error={imageError}
+            onApplyPreset={applyImagePreset}
             onChange={(next) => setDraft((prev) => ({ ...prev, image: next }))}
-            onTest={() => void handleTest('image')}
+            onSave={() => void handleSaveImage()}
+            onTest={() => void handleTestImage()}
           />
-
-          {feedback && (
-            <p className="text-xs text-accent" role="status">
-              {feedback}
-            </p>
-          )}
-          {error && (
-            <p className="text-xs text-red-800" role="alert">
-              {error}
-            </p>
-          )}
         </div>
 
         <div className="flex justify-end gap-2 border-t border-line px-6 py-3">
           <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-muted hover:text-ink">
             关闭
           </button>
-          <button
-            type="button"
-            disabled={!backendReady || saving}
-            onClick={() => void handleSave()}
-            className="bg-accent px-4 py-2 text-sm text-[#fff8ef] hover:bg-accent-dim disabled:opacity-50"
-          >
-            {saving ? '正在保存…' : '保存配置'}
-          </button>
         </div>
       </div>
     </div>
+  )
+}
+
+function PresetButtons<T extends { id: string; name: string }>({
+  presets,
+  disabled,
+  onApply,
+}: {
+  presets: readonly T[]
+  disabled: boolean
+  onApply: (preset: T) => void
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {presets.map((preset) => (
+        <button
+          key={preset.id}
+          type="button"
+          disabled={disabled}
+          onClick={() => onApply(preset)}
+          className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent disabled:opacity-50"
+        >
+          {preset.name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function CardActions({
+  saving,
+  testing,
+  disabled,
+  onSave,
+  onTest,
+}: {
+  saving: boolean
+  testing: boolean
+  disabled: boolean
+  onSave: () => void
+  onTest: () => void
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button
+        type="button"
+        disabled={disabled || saving}
+        onClick={onSave}
+        className="bg-accent px-3 py-1.5 text-xs text-[#fff8ef] hover:bg-accent-dim disabled:opacity-50"
+      >
+        {saving ? '正在保存…' : '保存配置'}
+      </button>
+      <button
+        type="button"
+        disabled={disabled || testing}
+        onClick={onTest}
+        className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent disabled:opacity-50"
+      >
+        {testing ? '正在测试…' : '测试连通性'}
+      </button>
+    </div>
+  )
+}
+
+function CardFeedback({ feedback, error }: { feedback: string | null; error: string | null }) {
+  return (
+    <>
+      {feedback && (
+        <p className="mt-2 text-xs text-accent" role="status">
+          {feedback}
+        </p>
+      )}
+      {error && (
+        <p className="mt-2 text-xs text-red-800" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   )
 }
 
@@ -263,18 +347,30 @@ function EndpointFields({
   hint,
   status,
   draft,
+  presets,
+  saving,
   testing,
   disabled,
+  feedback,
+  error,
+  onApplyPreset,
   onChange,
+  onSave,
   onTest,
 }: {
   title: string
   hint: string
   status?: AiPublicConfig['llm']
   draft: { baseUrl: string; model: string; apiKey: string }
+  presets: typeof LLM_PRESETS
+  saving: boolean
   testing: boolean
   disabled: boolean
+  feedback: string | null
+  error: string | null
+  onApplyPreset: (preset: (typeof LLM_PRESETS)[number]) => void
   onChange: (next: { baseUrl: string; model: string; apiKey: string }) => void
+  onSave: () => void
   onTest: () => void
 }) {
   return (
@@ -288,6 +384,7 @@ function EndpointFields({
           {status?.configured ? `已配置 · ${status.apiKeyMasked}` : '未配置 Key · 将回退本地模拟'}
         </p>
       </div>
+      <PresetButtons presets={presets} disabled={disabled} onApply={onApplyPreset} />
       <label className="mt-3 block text-xs text-muted">
         Base URL
         <input
@@ -317,14 +414,8 @@ function EndpointFields({
           className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
         />
       </label>
-      <button
-        type="button"
-        disabled={disabled || testing}
-        onClick={onTest}
-        className="mt-3 border border-line px-3 py-1.5 text-xs text-ink hover:border-accent disabled:opacity-50"
-      >
-        {testing ? '正在测试…' : '测试连通性'}
-      </button>
+      <CardActions saving={saving} testing={testing} disabled={disabled} onSave={onSave} onTest={onTest} />
+      <CardFeedback feedback={feedback} error={error} />
     </div>
   )
 }
@@ -332,16 +423,28 @@ function EndpointFields({
 function ImageEndpointFields({
   status,
   draft,
+  presets,
+  saving,
   testing,
   disabled,
+  feedback,
+  error,
+  onApplyPreset,
   onChange,
+  onSave,
   onTest,
 }: {
   status?: AiPublicConfig['image']
   draft: { provider: ImageProvider; baseUrl: string; model: string; apiKey: string }
+  presets: typeof IMAGE_PRESETS
+  saving: boolean
   testing: boolean
   disabled: boolean
+  feedback: string | null
+  error: string | null
+  onApplyPreset: (preset: (typeof IMAGE_PRESETS)[number]) => void
   onChange: (next: { provider: ImageProvider; baseUrl: string; model: string; apiKey: string }) => void
+  onSave: () => void
   onTest: () => void
 }) {
   const wavespeed = draft.provider === 'wavespeed'
@@ -358,6 +461,7 @@ function ImageEndpointFields({
           {status?.configured ? `已配置 · ${status.apiKeyMasked}` : '未配置 Key · 将回退本地模拟'}
         </p>
       </div>
+      <PresetButtons presets={presets} disabled={disabled} onApply={onApplyPreset} />
       <label className="mt-3 block text-xs text-muted">
         协议
         <select
@@ -407,14 +511,8 @@ function ImageEndpointFields({
             : ' z-image/turbo 等模型使用 size=1280*720。'}
         </p>
       )}
-      <button
-        type="button"
-        disabled={disabled || testing}
-        onClick={onTest}
-        className="mt-3 border border-line px-3 py-1.5 text-xs text-ink hover:border-accent disabled:opacity-50"
-      >
-        {testing ? '正在测试…' : '测试连通性'}
-      </button>
+      <CardActions saving={saving} testing={testing} disabled={disabled} onSave={onSave} onTest={onTest} />
+      <CardFeedback feedback={feedback} error={error} />
     </div>
   )
 }

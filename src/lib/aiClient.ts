@@ -62,23 +62,30 @@ export async function fetchAiConfig(): Promise<AiPublicConfig | null> {
   }
 }
 
-export async function saveAiConfig(draft: AiConfigDraft): Promise<AiPublicConfig> {
+export async function saveAiConfig(draft: Partial<AiConfigDraft>): Promise<AiPublicConfig> {
+  const body: {
+    llm?: { baseUrl: string; model: string; apiKey: string }
+    image?: { provider: ImageProvider; baseUrl: string; model: string; apiKey: string }
+  } = {}
+  if (draft.llm) {
+    body.llm = {
+      baseUrl: draft.llm.baseUrl,
+      model: draft.llm.model,
+      apiKey: draft.llm.apiKey,
+    }
+  }
+  if (draft.image) {
+    body.image = {
+      provider: draft.image.provider,
+      baseUrl: draft.image.baseUrl,
+      model: draft.image.model,
+      apiKey: draft.image.apiKey,
+    }
+  }
   const response = await fetch('/api/ai/config', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      llm: {
-        baseUrl: draft.llm.baseUrl,
-        model: draft.llm.model,
-        apiKey: draft.llm.apiKey,
-      },
-      image: {
-        provider: draft.image.provider,
-        baseUrl: draft.image.baseUrl,
-        model: draft.image.model,
-        apiKey: draft.image.apiKey,
-      },
-    }),
+    body: JSON.stringify(body),
   })
   if (!response.ok) throw await readError(response)
   return (await response.json()) as AiPublicConfig

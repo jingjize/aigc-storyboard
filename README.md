@@ -21,7 +21,7 @@ npm run dev
 
 ## 真实 LLM / 生图接入
 
-顶栏「模型设置」可分别配置 LLM 与生图的 `Base URL`、`API Key`、`Model`，并提供 OpenAI、DeepSeek、硅基流动、OpenRouter、WaveSpeedAI、WaveSpeedAI · Seedream 5.5 预设和连通性测试。任意兼容下列协议的服务都可以接入：
+顶栏「模型设置」把 LLM 分镜生成与分镜生图拆成两张独立卡片：各自有快捷预设、保存配置和连通性测试，互不覆盖。LLM 预设为 OpenAI、DeepSeek、硅基流动、OpenRouter；生图预设为 OpenAI、硅基流动 FLUX、OpenRouter、WaveSpeedAI · z-image/turbo、WaveSpeedAI · Seedream 5.5。任意兼容下列协议的服务都可以接入：
 
 - 分镜生成：`POST {baseUrl}/chat/completions`
 - 分镜生图（默认）：`POST {baseUrl}/images/generations`
@@ -35,7 +35,7 @@ npm run dev
 - `POST /api/ai/generate-image`
 - `GET /api/assets/...` / `POST /api/assets`
 
-页面保存的配置写入项目根目录 `.storyboard-ai-config.json`（已加入 `.gitignore`）。`GET /api/ai/config` 只返回脱敏后的 Key 状态。也可先复制 `.env.example` 为 `.env`，用环境变量提供默认值：
+页面保存的配置写入项目根目录 `.storyboard-ai-config.json`（已加入 `.gitignore`）。`PUT /api/ai/config` 支持只传 `{ llm }` 或只传 `{ image }` 的局部更新，另一侧已保存的配置和 API Key 会完整保留。`GET /api/ai/config` 只返回脱敏后的 Key 状态。也可先复制 `.env.example` 为 `.env`，用环境变量提供默认值：
 
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`
 - `IMAGE_PROVIDER`（`openai` 或 `wavespeed`） / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL`
@@ -87,7 +87,7 @@ npm run build:mcp
 npm run test:mcp
 ```
 
-AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、`b64_json` / `url` 生图落盘、`POST /api/assets` 上传、旧 Base64 自动迁移、路径穿越拒绝、WaveSpeedAI v3 异步轮询、Seedream 5.5 的 `aspect_ratio` 请求体、401/500 报错和未配置回退）：
+AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、`b64_json` / `url` 生图落盘、`POST /api/assets` 上传、旧 Base64 自动迁移、路径穿越拒绝、只保存 LLM 或只保存生图时另一侧配置与 Key 完整保留、WaveSpeedAI v3 异步轮询、Seedream 5.5 的 `aspect_ratio` 请求体、401/500 报错和未配置回退）：
 
 ```bash
 npm run test:ai
@@ -129,6 +129,6 @@ npm run preview
 - 时间轴预览：固定行高缩略图条按时长比例展示节奏，列表行展示画面描述、旁白/音效摘要与起止时间，点击跳转镜头
 - 导出：Markdown 分镜表与精简 JSON 下载
 - MCP：stdio Server 提供点子、镜头、模板与导出工具，并与网页共享本地 JSON 数据
-- 模型设置：OpenAI 兼容 LLM / 生图配置、WaveSpeedAI v3 异步生图（含 Seedream 5.5）、厂商预设、连通性测试与本地模拟回退
+- 模型设置：LLM 分镜生成与分镜生图独立预设、独立保存与连通性测试、WaveSpeedAI v3 异步生图（含 Seedream 5.5）与本地模拟回退
 
 > 示例数据仅用于演示，非真实客户或生产内容。

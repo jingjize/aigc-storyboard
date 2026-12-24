@@ -172,6 +172,50 @@ try {
   assert(saved.payload.llm.apiKeyMasked.includes('****'), 'config response should mask key')
   assert(!JSON.stringify(saved.payload).includes('sk-test-llm-key'), 'saved config returned plaintext key')
 
+  const imageBeforeLlmOnly = { ...saved.payload.image }
+  const llmOnly = await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      llm: { baseUrl: mockBase, model: 'mock-fence-partial' },
+    }),
+  })
+  assert(llmOnly.payload.llm.model === 'mock-fence-partial', 'llm-only save should update llm model')
+  assert(llmOnly.payload.llm.apiKeySet === true, 'llm-only save should keep existing llm key')
+  assert(llmOnly.payload.image.model === imageBeforeLlmOnly.model, 'llm-only save must keep image model')
+  assert(llmOnly.payload.image.baseUrl === imageBeforeLlmOnly.baseUrl, 'llm-only save must keep image base URL')
+  assert(llmOnly.payload.image.provider === imageBeforeLlmOnly.provider, 'llm-only save must keep image provider')
+  assert(llmOnly.payload.image.apiKeyMasked === imageBeforeLlmOnly.apiKeyMasked, 'llm-only save must keep image key')
+  const storedAfterLlmOnly = JSON.parse(readFileSync(configPath, 'utf8'))
+  assert(storedAfterLlmOnly.image?.apiKey === 'sk-test-image-key', 'llm-only save must keep stored image API key')
+  assert(storedAfterLlmOnly.llm?.apiKey === 'sk-test-llm-key', 'llm-only save must keep stored llm API key')
+
+  const llmBeforeImageOnly = { ...llmOnly.payload.llm }
+  const imageOnly = await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      image: { baseUrl: mockBase, model: 'mock-b64-partial' },
+    }),
+  })
+  assert(imageOnly.payload.image.model === 'mock-b64-partial', 'image-only save should update image model')
+  assert(imageOnly.payload.image.apiKeySet === true, 'image-only save should keep existing image key')
+  assert(imageOnly.payload.llm.model === llmBeforeImageOnly.model, 'image-only save must keep llm model')
+  assert(imageOnly.payload.llm.baseUrl === llmBeforeImageOnly.baseUrl, 'image-only save must keep llm base URL')
+  assert(imageOnly.payload.llm.apiKeyMasked === llmBeforeImageOnly.apiKeyMasked, 'image-only save must keep llm key')
+  const storedAfterImageOnly = JSON.parse(readFileSync(configPath, 'utf8'))
+  assert(storedAfterImageOnly.llm?.apiKey === 'sk-test-llm-key', 'image-only save must keep stored llm API key')
+  assert(storedAfterImageOnly.image?.apiKey === 'sk-test-image-key', 'image-only save must keep stored image API key')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      llm: { baseUrl: mockBase, model: 'mock-fence' },
+      image: { baseUrl: mockBase, model: 'mock-b64' },
+    }),
+  })
+
   const llmTest = await jsonFetch('/api/ai/test', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
