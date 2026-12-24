@@ -1,4 +1,4 @@
-import type { CameraMove, IdeaTag, ShotScale, StyleTemplate } from '../../src/types/storyboard'
+import type { CameraMove, IdeaTag, ShotScale, StoryboardPlan, StyleTemplate } from '../../src/types/storyboard'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 
 export interface StoryboardPromptInput {
@@ -6,6 +6,11 @@ export interface StoryboardPromptInput {
   tags: IdeaTag[]
   visualStyle: string
   targetDurationSec: number
+  concept?: string
+  shotCount?: number
+  characterNotes?: string
+  styleNotes?: string
+  plan?: StoryboardPlan
   template?: Pick<
     StyleTemplate,
     'name' | 'visualStyle' | 'description' | 'imagePromptKeywords' | 'videoPromptKeywords' | 'recommendedShots'
@@ -22,7 +27,19 @@ export function suggestShotCount(targetDurationSec: number): number {
 }
 
 export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ role: 'system' | 'user'; content: string }> {
-  const shotCount = suggestShotCount(input.targetDurationSec)
+  const shotCount =
+    typeof input.shotCount === 'number' && input.shotCount > 0
+      ? Math.max(3, Math.min(12, Math.round(input.shotCount)))
+      : input.plan?.shotCount || suggestShotCount(input.targetDurationSec)
+  const planBlock = input.plan?.shots?.length
+    ? [
+        '已确认的逐镜规划大纲，必须按此数量与节奏生成，不要擅自增减镜头：',
+        ...input.plan.shots.map(
+          (shot) =>
+            `${shot.index}. ${shot.stage} / ${shot.durationSec}s / 画面：${shot.visual} / 台词意图：${shot.dialogueIntent}`,
+        ),
+      ].join('\n')
+    : '未提供逐镜大纲，请按目标时长与镜头数自行规划。'
   const referenceBlock = [
     input.characterLabels?.length
       ? `人物参考角色：${input.characterLabels.join('、')}。每个镜头都要写：人物外观严格参考人物参考图（${input.characterLabels.join('、')}）。`
@@ -65,19 +82,23 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
         'subtitle 与中英文 videoPrompt 中的台词必须精确，不能含糊概括。有人说话时必须写明：谁说话 + 精确原话（带引号）+ 对应时间段与语气/口型提示。',
         '台词示例：2-5s: 女主微抬头看向镜头，轻声说“如果记忆也会下雨，我想它永远不会停。”，口型与台词同步。英文版保留同一句精确原话与时间段。',
         '没有台词的纯画面镜头必须明确标注：无台词，仅环境音。英文版写 no dialogue, ambient sound only。',
-        '所有镜头 durationSec 之和应接近目标时长。',
+        `必须恰好生成 ${shotCount} 个镜头，所有镜头 durationSec 之和必须等于 ${input.targetDurationSec}。`,
       ].join('\n'),
     },
     {
       role: 'user',
       content: [
         `点子标题：${input.title}`,
+        `创意想法 / 故事梗概：${input.concept || input.title}`,
         `核心概念 / 视觉风格：${input.visualStyle}`,
         `类型标签：${input.tags.join('、') || '短视频'}`,
         `目标时长：${input.targetDurationSec} 秒`,
-        `建议镜头数：${shotCount}（允许 4 到 8 镜）`,
+        `期望分镜数量：${shotCount}`,
+        `人物备注：${input.characterNotes || '无'}`,
+        `画风备注：${input.styleNotes || '无'}`,
         templateBlock,
         referenceBlock,
+        planBlock,
         '请生成完整分镜 JSON。',
       ].join('\n'),
     },

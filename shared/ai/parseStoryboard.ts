@@ -1,4 +1,4 @@
-import type { CameraMove, Shot, ShotScale, StyleTemplate } from '../../src/types/storyboard'
+import type { CameraMove, Shot, ShotScale, StoryboardPlan, StyleTemplate } from '../../src/types/storyboard'
 import { applyTemplateKeywords } from './templateKeywords'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 import { enrichShotPrompts, type PromptReferenceContext } from './promptCanon'
@@ -102,6 +102,8 @@ export function parseStoryboardContent(
     visualStyle: string
     template?: StyleTemplate
     references?: PromptReferenceContext
+    shotCount?: number
+    plan?: StoryboardPlan
   },
 ): Shot[] {
   let parsed: unknown
@@ -117,9 +119,25 @@ export function parseStoryboardContent(
     throw new StoryboardParseError('模型没有返回任何有效镜头。')
   }
 
-  const fallbackDurations = distributeDurations(options.targetDurationSec, records.length)
+  const desiredCount =
+    typeof options.shotCount === 'number' && options.shotCount > 0
+      ? Math.max(1, Math.round(options.shotCount))
+      : options.plan?.shots.length || records.length
+  const alignedRecords = records.slice(0, desiredCount)
+  while (alignedRecords.length < desiredCount) {
+    const planShot = options.plan?.shots[alignedRecords.length]
+    alignedRecords.push({
+      scale: '中景',
+      cameraMove: '固定',
+      durationSec: planShot?.durationSec,
+      sceneDescription: planShot?.visual || `镜头 ${alignedRecords.length + 1}`,
+      subtitle: planShot?.dialogueIntent || '无台词，仅环境音',
+    })
+  }
+  const plannedDurations = options.plan?.shots.map((shot) => shot.durationSec)
+  const fallbackDurations = distributeDurations(options.targetDurationSec, alignedRecords.length)
 
-  return records.map((record, index) => {
+  const shots = alignedRecords.map((record, index) => {
     const duration = pickNumber(record, ['durationSec', 'duration', '时长', 'seconds'])
     const sceneDescription =
       pickString(record, ['sceneDescription', 'description', '画面描述', '画面', 'scene']) ||
@@ -153,7 +171,7 @@ export function parseStoryboardContent(
         order: index,
         scale: normalizeScale(pickString(record, ['scale', 'shotScale', '景别']), index, options.template),
         cameraMove: normalizeMove(pickString(record, ['cameraMove', 'camera', '运镜']), index, options.template),
-        durationSec: Math.max(1, Math.round(duration ?? fallbackDurations[index] ?? 5)),
+        durationSec: Math.max(1, Math.round(duration ?? plannedDurations?.[index] ?? fallbackDurations[index] ?? 5)),
         sceneDescription,
         imagePrompt,
         videoPrompt,
@@ -168,4 +186,17 @@ export function parseStoryboardContent(
       },
     )
   })
+
+  const total = shots.reduce((sum, shot) => sum + shot.durationSec, 0)
+  if (total === options.targetDurationSec) return shots
+  const redistributed = distributeDurations(options.targetDurationSec, shots.length)
+  return shots.map((shot, index) =>
+    enrichShotPrompts(
+      { ...shot, durationSec: redistributed[index] },
+      {
+        visualStyle: options.visualStyle,
+        ...options.references,
+      },
+    ),
+  )
 }

@@ -90,64 +90,155 @@ function unauthorized(res) {
   send(res, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error' } })
 }
 
-function storyboardPayload(fenced) {
+function distributeDurations(total, count) {
+  const safeTotal = Math.max(count, total)
+  const base = Math.floor(safeTotal / count)
+  const rest = safeTotal - base * count
+  return Array.from({ length: count }, (_, i) => base + (i < rest ? 1 : 0))
+}
+
+function pickNumber(text, patterns, fallback) {
+  for (const pattern of patterns) {
+    const matched = text.match(pattern)
+    if (matched?.[1] && Number.isFinite(Number(matched[1]))) return Number(matched[1])
+  }
+  return fallback
+}
+
+function timedVideoPrompt(durationSec, cameraMove, scene, dialogue) {
+  const mid = Math.max(1, Math.min(durationSec - 1, 2))
+  const end = durationSec
+  return `按镜头时长完成动作与运镜，${cameraMove}，${scene}，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-${mid}s: 主体进入画面并建立动作起点，镜头${cameraMove}; ${mid}-${Math.max(mid + 1, end - 1)}s: ${dialogue}; ${Math.max(mid + 1, end - 1)}-${end}s: 主体完成收束动作，镜头${cameraMove}并停在结束构图`
+}
+
+function timedVideoPromptEn(durationSec, cameraMove, dialogue) {
+  const mid = Math.max(1, Math.min(durationSec - 1, 2))
+  const end = durationSec
+  return `cinematic ${cameraMove} shot, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-${mid}s: subject enters, camera ${cameraMove}; ${mid}-${Math.max(mid + 1, end - 1)}s: ${dialogue}; ${Math.max(mid + 1, end - 1)}-${end}s: subject completes the closing action, camera holds the ending frame`
+}
+
+const BASE_SHOTS = [
+  {
+    scale: '远景',
+    cameraMove: '推镜',
+    sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
+    subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+    audio: '远处雨声与低沉弦乐',
+    dialogueEn: 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line',
+  },
+  {
+    scale: '中景',
+    cameraMove: '摇镜',
+    sceneDescription: '主角撑伞停在旧书店门口，橱窗映出暖光。',
+    subtitle: '2-6s: 女主轻声说“如果门还开着，我想再问一次。”，口型与台词同步',
+    audio: '门铃声与翻书声',
+    dialogueEn: 'the heroine softly says “如果门还开着，我想再问一次。”, lip sync with the spoken line',
+  },
+  {
+    scale: '特写',
+    cameraMove: '固定',
+    sceneDescription: '手指抚过信封上未干的墨迹。',
+    subtitle: '1-4s: 女主低声说“字还在，人却不在了。”，口型与台词同步',
+    audio: '纸页摩擦的近景音效',
+    dialogueEn: 'the heroine softly says “字还在，人却不在了。”, lip sync with the spoken line',
+  },
+  {
+    scale: '全景',
+    cameraMove: '拉镜',
+    sceneDescription: '伞面抬起，巷口重新露出被雨水洗亮的石板路。',
+    subtitle: '2-7s: 女主轻声说“那就从这里重新开始。”，口型与台词同步',
+    audio: '雨势渐弱，钢琴进入',
+    dialogueEn: 'the heroine softly says “那就从这里重新开始。”, lip sync with the spoken line',
+  },
+]
+
+function buildShot(index, durationSec) {
+  const base = BASE_SHOTS[index % BASE_SHOTS.length]
+  const scene = index < BASE_SHOTS.length ? base.sceneDescription : `${base.sceneDescription}（续写第 ${index + 1} 镜）`
+  return {
+    scale: base.scale,
+    cameraMove: base.cameraMove,
+    durationSec,
+    sceneDescription: scene,
+    subtitle: base.subtitle,
+    audio: base.audio,
+    imagePrompt: `分镜画面，${base.scale}，${scene}，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`,
+    videoPrompt: timedVideoPrompt(durationSec, base.cameraMove, scene, base.subtitle),
+    imagePromptEn: `storyboard frame, ${scene} --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`,
+    videoPromptEn: timedVideoPromptEn(durationSec, base.cameraMove, base.dialogueEn),
+  }
+}
+
+function storyboardPayload(fenced, userText) {
+  const requestedCount = pickNumber(userText, [/期望分镜数量：(\d+)/, /"shotCount"\s*:\s*(\d+)/], 0)
+  const requestedDuration = pickNumber(userText, [/目标时长：(\d+)/, /"targetDurationSec"\s*:\s*(\d+)/], 0)
+  const shotCount = requestedCount > 0 ? Math.max(3, Math.min(12, requestedCount)) : 4
+  const targetDurationSec = requestedDuration > 0 ? requestedDuration : shotCount === 4 ? 26 : shotCount * 6
+  const durations = distributeDurations(targetDurationSec, shotCount)
   const json = JSON.stringify(
     {
-      shots: [
-        {
-          scale: '远景',
-          cameraMove: '推镜',
-          durationSec: 6,
-          sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
-          subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
-          audio: '远处雨声与低沉弦乐',
-          imagePrompt: '分镜画面，远景，雨夜巷口，纸灯笼在风里轻轻晃动，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
-          videoPrompt: '按镜头时长完成动作与运镜，推镜，雨夜巷口纸灯笼轻晃，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，表情与细节开始可读，镜头推镜; 2-4s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步; 4-6s: 主体完成收束动作，镜头推镜并停在结束构图',
-          imagePromptEn: 'rainy alley at night, paper lantern, cinematic wide shot --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
-          videoPromptEn: 'slow push-in, rain particles, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters and establishes the opening action, camera push-in; 2-4s: the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line; 4-6s: subject completes the closing action, camera holds the ending frame',
-        },
-        {
-          scale: '中景',
-          cameraMove: '摇镜',
-          durationSec: 7,
-          sceneDescription: '主角撑伞停在旧书店门口，橱窗映出暖光。',
-          subtitle: '2-6s: 女主轻声说“如果门还开着，我想再问一次。”，口型与台词同步',
-          audio: '门铃声与翻书声',
-          imagePrompt: '分镜画面，中景，主角撑伞停在旧书店门口，橱窗映出暖光 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
-          videoPrompt: '按镜头时长完成动作与运镜，摇镜，旧书店门口暖光橱窗，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，镜头摇镜; 2-4s: 女主轻声说“如果门还开着，我想再问一次。”，口型与台词同步; 4-6s: 主体推进核心动作，镜头保持摇镜; 6-7s: 主体完成收束动作，镜头摇镜并停在结束构图',
-          imagePromptEn: 'medium shot, person with umbrella at bookstore door, warm window light --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
-          videoPromptEn: 'gentle pan to bookstore window, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters, camera pan; 2-4s: the heroine softly says “如果门还开着，我想再问一次。”, lip sync with the spoken line; 4-6s: subject advances the action, camera continues pan; 6-7s: subject completes the closing action, camera holds the ending frame',
-        },
-        {
-          scale: '特写',
-          cameraMove: '固定',
-          durationSec: 5,
-          sceneDescription: '手指抚过信封上未干的墨迹。',
-          subtitle: '1-4s: 女主低声说“字还在，人却不在了。”，口型与台词同步',
-          audio: '纸页摩擦的近景音效',
-          imagePrompt: '分镜画面，特写，手指抚过信封上未干的墨迹 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
-          videoPrompt: '按镜头时长完成动作与运镜，固定，手指抚过未干墨迹，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，镜头固定; 2-4s: 女主低声说“字还在，人却不在了。”，口型与台词同步; 4-5s: 主体完成收束动作，镜头固定并停在结束构图',
-          imagePromptEn: 'close-up of handwritten letter, ink texture, shallow depth of field --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
-          videoPromptEn: 'static close-up, subtle hand movement, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters, static camera; 2-4s: the heroine softly says “字还在，人却不在了。”, lip sync with the spoken line; 4-5s: subject completes the closing action, camera holds the ending frame',
-        },
-        {
-          scale: '全景',
-          cameraMove: '拉镜',
-          durationSec: 8,
-          sceneDescription: '伞面抬起，巷口重新露出被雨水洗亮的石板路。',
-          subtitle: '2-7s: 女主轻声说“那就从这里重新开始。”，口型与台词同步',
-          audio: '雨势渐弱，钢琴进入',
-          imagePrompt: '分镜画面，全景，伞面抬起，巷口重新露出被雨水洗亮的石板路 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
-          videoPrompt: '按镜头时长完成动作与运镜，拉镜，雨后石板路，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-2s: 主体进入画面并建立动作起点，镜头拉镜; 2-4s: 女主轻声说“那就从这里重新开始。”，口型与台词同步; 4-6s: 主体推进核心动作，镜头保持拉镜; 6-8s: 主体完成收束动作，镜头拉镜并停在结束构图',
-          imagePromptEn: 'wide shot, wet stone street after rain, figure walking away --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
-          videoPromptEn: 'slow pull back, rain easing, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-2s: subject enters, camera pull back; 2-4s: the heroine softly says “那就从这里重新开始。”, lip sync with the spoken line; 4-6s: subject advances the action, camera continues pull back; 6-8s: subject completes the closing action, camera holds the ending frame',
-        },
-      ],
+      shots: durations.map((durationSec, index) => buildShot(index, durationSec)),
     },
     null,
     2,
   )
   return fenced ? `当然可以，下面是分镜：\n\`\`\`json\n${json}\n\`\`\`\n` : json
+}
+
+function planPayload(fenced, userText) {
+  const shotCount = Math.max(3, Math.min(12, pickNumber(userText, [/期望分镜数量：(\d+)/], 5)))
+  const targetDurationSec = pickNumber(userText, [/目标总时长：(\d+)/], 30)
+  const durations = distributeDurations(targetDurationSec, shotCount)
+  const stages = ['开场', '铺垫', '转折', '高潮', '收尾']
+  const json = JSON.stringify(
+    {
+      title: '雨巷旧信',
+      visualStyle: '水彩绘本',
+      shotCount,
+      targetDurationSec,
+      pacing: `按 ${shotCount} 镜、合计 ${targetDurationSec} 秒推进：开场建立雨巷，中段回到书店，高潮读信，收尾重新出发。`,
+      shots: durations.map((durationSec, index) => ({
+        index: index + 1,
+        stage: index === 0 ? '开场' : index === shotCount - 1 ? '收尾' : stages[Math.min(index, stages.length - 2)],
+        durationSec,
+        visual: index === 0 ? '雨夜巷口，纸灯笼在风里轻轻晃动。' : `第 ${index + 1} 镜围绕旧信与书店推进画面。`,
+        dialogueIntent: index === 0 ? '女主轻声说“今晚的风，好像把旧信又吹回来了。”' : '用一句精确台词推进情绪，或标注无台词。',
+      })),
+    },
+    null,
+    2,
+  )
+  return fenced ? `当然可以，下面是规划：\n\`\`\`json\n${json}\n\`\`\`\n` : json
+}
+
+function refinePayload(fenced, userText) {
+  const instructionMatch = userText.match(/修改指令：([^"\\]+)/)
+  const instruction = instructionMatch?.[1]?.trim() || '细化动作'
+  const durationSec = pickNumber(userText, [/durationSec\\?"?\s*:\s*(\d+)/], 6)
+  const cameraMove = /运镜|电影/.test(instruction) ? '跟镜' : '推镜'
+  const scene = /细化|动作/.test(instruction)
+    ? '雨夜巷口，纸灯笼在风里轻轻晃动。（AI 细化）'
+    : `雨夜巷口，纸灯笼在风里轻轻晃动。（按指令调整：${instruction}）`
+  const dialogue = /台词|对白|润色/.test(instruction)
+    ? '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，语气更清楚，口型与台词同步'
+    : '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步'
+  const json = JSON.stringify(
+    {
+      shotType: '远景',
+      cameraMove,
+      durationSec,
+      visual: scene,
+      dialogue,
+      audio: '远处雨声与低沉弦乐',
+      imagePrompt: `分镜画面，远景，${scene}，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`,
+      videoPrompt: timedVideoPrompt(durationSec, cameraMove, scene, dialogue),
+      imagePromptEn: `rainy alley at night, paper lantern, cinematic wide shot --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`,
+      videoPromptEn: timedVideoPromptEn(durationSec, cameraMove, 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line'),
+    },
+    null,
+    2,
+  )
+  return fenced ? `当然可以，下面是完善结果：\n\`\`\`json\n${json}\n\`\`\`\n` : json
 }
 
 function requestPath(url) {
@@ -196,9 +287,14 @@ const server = createServer(async (req, res) => {
       return
     }
     const userText = JSON.stringify(body.messages || [])
+    const fenced = model.includes('fence') || userText.includes('fence')
     const content = userText.includes('ping')
       ? 'ok'
-      : storyboardPayload(model.includes('fence') || userText.includes('fence'))
+      : userText.includes('plan-storyboard')
+        ? planPayload(fenced, userText)
+        : userText.includes('refine-shot')
+          ? refinePayload(fenced, userText)
+          : storyboardPayload(fenced, userText)
     send(res, 200, {
       id: 'chatcmpl-mock',
       choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],

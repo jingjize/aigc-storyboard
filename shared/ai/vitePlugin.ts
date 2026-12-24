@@ -1,5 +1,12 @@
 import type { Plugin } from 'vite'
-import { handleAiConfig, handleAiTest, handleGenerateImage, handleGenerateStoryboard } from './handlers'
+import {
+  handleAiConfig,
+  handleAiTest,
+  handleGenerateImage,
+  handleGenerateStoryboard,
+  handlePlanStoryboard,
+  handleRefineShot,
+} from './handlers'
 
 export function storyboardAiPlugin(): Plugin {
   return {
@@ -16,8 +23,16 @@ export function storyboardAiPlugin(): Plugin {
             await handleAiTest(req, res)
             return
           }
+          if (url === '/api/ai/plan-storyboard') {
+            await handlePlanStoryboard(req, res)
+            return
+          }
           if (url === '/api/ai/generate-storyboard') {
             await handleGenerateStoryboard(req, res)
+            return
+          }
+          if (url === '/api/ai/refine-shot') {
+            await handleRefineShot(req, res)
             return
           }
           if (url === '/api/ai/generate-image') {

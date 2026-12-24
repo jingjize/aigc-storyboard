@@ -6,8 +6,11 @@ import {
   getDisplayedPrompt,
   type PromptLanguage,
 } from '../../shared/ai/promptCanon'
+import { refineShotWithFallback } from '../lib/aiClient'
 import type { CameraMove, Shot, ShotScale, TemplatePreviewTint } from '../types/storyboard'
 import { ShotPreview } from './ShotPreview'
+
+const REFINE_PRESETS = ['细化 0-Xs 动作', '增强电影运镜', '润色人物台词', '强化参考图一致性']
 
 const SCALES: ShotScale[] = ['特写', '近景', '中景', '全景', '远景', '大远景']
 const MOVES: CameraMove[] = ['固定', '推镜', '拉镜', '摇镜', '移镜', '跟镜', '环绕', '升降']
@@ -36,6 +39,8 @@ interface ShotCardProps {
   attachReferenceImages: boolean
   referenceImages: Array<{ kind: 'character' | 'style'; label?: string; imageUrl: string }>
   promptLang: PromptLanguage
+  prevShotSummary?: string
+  nextShotSummary?: string
 }
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -92,7 +97,14 @@ export function ShotCard({
   attachReferenceImages,
   referenceImages,
   promptLang,
+  prevShotSummary,
+  nextShotSummary,
 }: ShotCardProps) {
+  const [refineOpen, setRefineOpen] = useState(false)
+  const [instruction, setInstruction] = useState('')
+  const [refining, setRefining] = useState(false)
+  const [refineError, setRefineError] = useState<string | null>(null)
+  const [previousShot, setPreviousShot] = useState<Shot | null>(null)
   const patch = (partial: Partial<Shot>) => onChange({ ...shot, ...partial })
   const promptContext = {
     visualStyle,
@@ -100,6 +112,38 @@ export function ShotCard({
     styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
   }
   const syncPrompts = () => onChange(enrichShotPrompts(shot, promptContext))
+
+  const runRefine = async (nextInstruction = instruction) => {
+    const text = nextInstruction.trim()
+    if (!text) {
+      setRefineError('请先写下本镜的修改指令。')
+      return
+    }
+    setRefining(true)
+    setRefineError(null)
+    try {
+      const snapshot = shot
+      const result = await refineShotWithFallback({
+        idea: {
+          title: ideaTitle,
+          visualStyle,
+          characterLabels: promptContext.characterLabels,
+          styleLabel: promptContext.styleLabel,
+          prevShotSummary,
+          nextShotSummary,
+        },
+        shot,
+        instruction: text,
+      })
+      setPreviousShot(snapshot)
+      onChange(result.shot)
+      setInstruction(text)
+    } catch (error) {
+      setRefineError(error instanceof Error ? error.message : '本镜完善失败')
+    } finally {
+      setRefining(false)
+    }
+  }
 
   return (
     <article
@@ -130,6 +174,13 @@ export function ShotCard({
           >
             下一镜
           </button>
+          <button
+            type="button"
+            onClick={() => setRefineOpen((open) => !open)}
+            className="border border-accent px-2 py-1 text-xs text-accent hover:bg-[#fff8ef]"
+          >
+            AI 完善本镜
+          </button>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -158,6 +209,63 @@ export function ShotCard({
           </button>
         </div>
       </div>
+
+      {refineOpen && (
+        <div className="mb-4 border border-line bg-[#fffaf2] p-3">
+          <p className="text-xs text-muted">写下修改指令，只更新当前镜头并自动保存，预览图会保留。</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {REFINE_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={refining}
+                onClick={() => {
+                  setInstruction(preset)
+                  void runRefine(preset)
+                }}
+                className="border border-line px-2 py-1 text-[10px] text-ink hover:border-accent disabled:opacity-50"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <input
+              value={instruction}
+              onChange={(event) => setInstruction(event.target.value)}
+              placeholder="例如：把动作拆得更细，并保留原台词"
+              className="min-w-0 flex-1 border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={refining}
+              onClick={() => {
+                void runRefine()
+              }}
+              className="bg-accent px-3 py-2 text-xs font-medium text-[#fff8ef] hover:bg-accent-dim disabled:opacity-70"
+            >
+              {refining ? '正在完善…' : '执行完善'}
+            </button>
+            <button
+              type="button"
+              disabled={!previousShot || refining}
+              onClick={() => {
+                if (!previousShot) return
+                onChange(previousShot)
+                setPreviousShot(null)
+              }}
+              className="border border-line px-3 py-2 text-xs text-muted hover:text-ink disabled:opacity-40"
+            >
+              撤销上次 AI 完善
+            </button>
+          </div>
+          {refineError && (
+            <p className="mt-2 text-xs text-red-800" role="alert">
+              {refineError}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-col gap-4 md:flex-row">
         <ShotPreview

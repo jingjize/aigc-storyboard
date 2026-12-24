@@ -1,13 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { findTemplate } from './templateLookup'
 import { readSharedStore } from '../sharedStore'
-import type { IdeaTag, NewIdeaForm } from '../../src/types/storyboard'
+import type { IdeaTag, NewIdeaForm, Shot, StoryboardPlan } from '../../src/types/storyboard'
 import { isEndpointConfigured, readAiPublicConfig, readAiRuntimeConfig, writeAiRuntimeConfig } from './configStore'
 import { readBody, sendJson } from './http'
 import { imageUrlToWaveSpeedInput, persistImageDataUrl } from '../assets'
 import { resolveGeneratedImage } from './imageResult'
 import { AiUpstreamError, createChatCompletion, createImageGeneration, testEndpointConnectivity } from './openaiClient'
 import { parseStoryboardContent, StoryboardParseError } from './parseStoryboard'
+import { buildPlanStoryboardMessages, buildLocalStoryboardPlan, parseStoryboardPlan } from './planStoryboard'
+import { applyLocalShotRefine, buildRefineShotMessages, parseRefinedShot, summarizeShot } from './refineShot'
 import { buildStoryboardMessages } from './storyboardPrompt'
 import { MAX_REFERENCE_IMAGES, type AiConfigUpdate, type AiProviderKind } from './types'
 import {
@@ -136,6 +138,88 @@ export async function handleAiTest(req: IncomingMessage, res: ServerResponse): P
   }
 }
 
+function asPlan(value: unknown): StoryboardPlan | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Partial<StoryboardPlan>
+  if (!Array.isArray(record.shots) || record.shots.length === 0) return undefined
+  return {
+    title: typeof record.title === 'string' ? record.title : '',
+    visualStyle: typeof record.visualStyle === 'string' ? record.visualStyle : '',
+    shotCount: typeof record.shotCount === 'number' ? record.shotCount : record.shots.length,
+    targetDurationSec: typeof record.targetDurationSec === 'number' ? record.targetDurationSec : 30,
+    pacing: typeof record.pacing === 'string' ? record.pacing : '',
+    shots: record.shots.map((shot, index) => ({
+      index: typeof shot?.index === 'number' ? shot.index : index + 1,
+      stage: typeof shot?.stage === 'string' ? shot.stage : '铺垫',
+      durationSec: typeof shot?.durationSec === 'number' ? shot.durationSec : 5,
+      visual: typeof shot?.visual === 'string' ? shot.visual : '',
+      dialogueIntent: typeof shot?.dialogueIntent === 'string' ? shot.dialogueIntent : '无台词，仅环境音',
+    })),
+  }
+}
+
+function asShot(value: unknown): Shot | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Partial<Shot>
+  if (typeof record.id !== 'string' || !record.id.trim()) return null
+  return {
+    id: record.id,
+    order: typeof record.order === 'number' ? record.order : 0,
+    scale: (record.scale as Shot['scale']) || '中景',
+    cameraMove: (record.cameraMove as Shot['cameraMove']) || '固定',
+    durationSec: typeof record.durationSec === 'number' && record.durationSec > 0 ? record.durationSec : 5,
+    sceneDescription: typeof record.sceneDescription === 'string' ? record.sceneDescription : '',
+    imagePrompt: typeof record.imagePrompt === 'string' ? record.imagePrompt : '',
+    videoPrompt: typeof record.videoPrompt === 'string' ? record.videoPrompt : '',
+    imagePromptEn: typeof record.imagePromptEn === 'string' ? record.imagePromptEn : undefined,
+    videoPromptEn: typeof record.videoPromptEn === 'string' ? record.videoPromptEn : undefined,
+    subtitle: typeof record.subtitle === 'string' ? record.subtitle : '',
+    audio: typeof record.audio === 'string' ? record.audio : undefined,
+    imageUrl: typeof record.imageUrl === 'string' ? record.imageUrl : undefined,
+    imageSource: record.imageSource,
+    imageLabel: typeof record.imageLabel === 'string' ? record.imageLabel : undefined,
+  }
+}
+
+export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method Not Allowed' })
+    return
+  }
+
+  try {
+    const body = (await parseJsonBody(req)) as Partial<NewIdeaForm> & { ideaPrompt?: string }
+    const concept = (typeof body.concept === 'string' ? body.concept : typeof body.ideaPrompt === 'string' ? body.ideaPrompt : '').trim()
+    if (!concept) {
+      sendJson(res, 400, { error: '分镜规划需要提供创意想法或故事梗概。' })
+      return
+    }
+    const tags = Array.isArray(body.tags)
+      ? body.tags.filter((tag): tag is IdeaTag => IDEA_TAGS.includes(tag as IdeaTag))
+      : (['短视频'] as IdeaTag[])
+    const input = {
+      concept,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      tags: tags.length ? tags : (['短视频'] as IdeaTag[]),
+      visualStyle: typeof body.visualStyle === 'string' ? body.visualStyle : undefined,
+      targetDurationSec: typeof body.targetDurationSec === 'number' ? body.targetDurationSec : undefined,
+      shotCount: typeof body.shotCount === 'number' ? body.shotCount : undefined,
+      characterNotes: typeof body.characterNotes === 'string' ? body.characterNotes : undefined,
+      styleNotes: typeof body.styleNotes === 'string' ? body.styleNotes : undefined,
+    }
+    const runtime = readAiRuntimeConfig()
+    if (!isEndpointConfigured(runtime.llm)) {
+      sendJson(res, 200, { source: 'mock', plan: buildLocalStoryboardPlan(input) })
+      return
+    }
+    const content = await createChatCompletion(runtime.llm, buildPlanStoryboardMessages(input))
+    sendJson(res, 200, { source: 'llm', plan: parseStoryboardPlan(content, input) })
+  } catch (error) {
+    const payload = asErrorPayload(error)
+    sendJson(res, payload.status, payload.body)
+  }
+}
+
 export async function handleGenerateStoryboard(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'Method Not Allowed' })
@@ -153,18 +237,29 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
   }
 
   try {
-    const body = (await parseJsonBody(req)) as Partial<NewIdeaForm>
-    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    const body = (await parseJsonBody(req)) as Partial<NewIdeaForm> & { ideaPrompt?: string }
+    const plan = asPlan(body.plan)
+    const concept = (typeof body.concept === 'string' ? body.concept : typeof body.ideaPrompt === 'string' ? body.ideaPrompt : '').trim()
+    const title =
+      (typeof body.title === 'string' ? body.title.trim() : '') ||
+      plan?.title?.trim() ||
+      concept.slice(0, 18)
     if (!title) {
-      sendJson(res, 400, { error: '生成分镜需要提供点子标题。' })
+      sendJson(res, 400, { error: '生成分镜需要提供点子标题或创意想法。' })
       return
     }
     const tags = Array.isArray(body.tags)
       ? body.tags.filter((tag): tag is IdeaTag => IDEA_TAGS.includes(tag as IdeaTag))
       : (['短视频'] as IdeaTag[])
     const visualStyle = typeof body.visualStyle === 'string' && body.visualStyle.trim() ? body.visualStyle.trim() : '电影感写实'
+    const shotCount =
+      typeof body.shotCount === 'number' && body.shotCount > 0
+        ? Math.round(body.shotCount)
+        : plan?.shotCount
     const targetDurationSec =
-      typeof body.targetDurationSec === 'number' && body.targetDurationSec > 0 ? body.targetDurationSec : 30
+      typeof body.targetDurationSec === 'number' && body.targetDurationSec > 0
+        ? body.targetDurationSec
+        : plan?.targetDurationSec || 30
     const store = readSharedStore()
     const template = findTemplate(typeof body.templateId === 'string' ? body.templateId : undefined, store.customTemplates)
 
@@ -182,6 +277,11 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
         tags: tags.length ? tags : ['短视频'],
         visualStyle,
         targetDurationSec,
+        concept: concept || title,
+        shotCount,
+        characterNotes: typeof body.characterNotes === 'string' ? body.characterNotes : undefined,
+        styleNotes: typeof body.styleNotes === 'string' ? body.styleNotes : undefined,
+        plan,
         template,
         characterLabels,
         styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
@@ -191,6 +291,8 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
       targetDurationSec,
       visualStyle,
       template,
+      shotCount,
+      plan,
       references: {
         characterLabels,
         styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
@@ -198,6 +300,61 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
       },
     })
     sendJson(res, 200, { source: 'llm', shots })
+  } catch (error) {
+    const payload = asErrorPayload(error)
+    sendJson(res, payload.status, payload.body)
+  }
+}
+
+export async function handleRefineShot(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method Not Allowed' })
+    return
+  }
+
+  try {
+    const body = (await parseJsonBody(req)) as {
+      instruction?: string
+      shot?: unknown
+      idea?: {
+        title?: string
+        visualStyle?: string
+        characterLabels?: string[]
+        styleLabel?: string
+        prevShotSummary?: string
+        nextShotSummary?: string
+      }
+      prevShot?: Shot
+      nextShot?: Shot
+    }
+    const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : ''
+    const shot = asShot(body.shot)
+    if (!instruction) {
+      sendJson(res, 400, { error: '完善本镜需要提供修改指令。' })
+      return
+    }
+    if (!shot) {
+      sendJson(res, 400, { error: '完善本镜需要提供当前镜头数据。' })
+      return
+    }
+    const idea = {
+      title: typeof body.idea?.title === 'string' && body.idea.title.trim() ? body.idea.title.trim() : '未命名点子',
+      visualStyle: typeof body.idea?.visualStyle === 'string' && body.idea.visualStyle.trim() ? body.idea.visualStyle.trim() : '电影感写实',
+      characterLabels: Array.isArray(body.idea?.characterLabels)
+        ? body.idea.characterLabels.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        : [],
+      styleLabel: typeof body.idea?.styleLabel === 'string' ? body.idea.styleLabel : undefined,
+      prevShotSummary: typeof body.idea?.prevShotSummary === 'string' ? body.idea.prevShotSummary : summarizeShot(body.prevShot),
+      nextShotSummary: typeof body.idea?.nextShotSummary === 'string' ? body.idea.nextShotSummary : summarizeShot(body.nextShot),
+    }
+    const input = { idea, shot, instruction }
+    const runtime = readAiRuntimeConfig()
+    if (!isEndpointConfigured(runtime.llm)) {
+      sendJson(res, 200, { source: 'mock', shot: applyLocalShotRefine(input) })
+      return
+    }
+    const content = await createChatCompletion(runtime.llm, buildRefineShotMessages(input))
+    sendJson(res, 200, { source: 'llm', shot: parseRefinedShot(content, shot, idea) })
   } catch (error) {
     const payload = asErrorPayload(error)
     sendJson(res, payload.status, payload.body)

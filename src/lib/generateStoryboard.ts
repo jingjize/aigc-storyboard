@@ -72,12 +72,22 @@ function pickTemplates(form: NewIdeaForm) {
 }
 
 export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTemplate): Shot[] {
-  const count = 4 + Math.floor(Math.random() * 3)
-  const durations = distributeDurations(form.targetDurationSec, count)
+  const plannedCount = form.shotCount ?? form.plan?.shotCount
+  const count =
+    typeof plannedCount === 'number' && plannedCount > 0
+      ? Math.max(3, Math.min(12, Math.round(plannedCount)))
+      : 4 + Math.floor(Math.random() * 3)
+  const plannedDurations = form.plan?.shots.map((shot) => shot.durationSec)
+  const durations =
+    plannedDurations && plannedDurations.length === count && plannedDurations.reduce((sum, item) => sum + item, 0) === form.targetDurationSec
+      ? plannedDurations
+      : distributeDurations(form.targetDurationSec, count)
   const templates = pickTemplates(form)
+  const concept = form.concept?.trim()
 
   return Array.from({ length: count }, (_, i) => {
     const template = templates[Math.min(i, templates.length - 1)]
+    const planShot = form.plan?.shots[i]
     const recommended = styleTemplate?.recommendedShots[i % (styleTemplate.recommendedShots.length || 1)]
     const imagePrompt = styleTemplate
       ? applyTemplateKeywords(template.image, styleTemplate.imagePromptKeywords)
@@ -85,6 +95,16 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
     const videoPrompt = styleTemplate
       ? applyTemplateKeywords(template.video, styleTemplate.videoPromptKeywords)
       : template.video
+    const sceneDescription = planShot?.visual
+      ? `${planShot.stage}：${planShot.visual}`
+      : concept
+        ? `${template.scene} 围绕「${concept}」展开。`
+        : template.scene
+    const subtitle = planShot?.dialogueIntent
+      ? /无台词/.test(planShot.dialogueIntent)
+        ? '0-3s: 无台词，仅环境音'
+        : planShot.dialogueIntent
+      : template.sub
     return enrichShotPrompts(
       {
         id: uid(),
@@ -92,10 +112,10 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
         scale: recommended?.scale ?? scales[i % scales.length],
         cameraMove: recommended?.cameraMove ?? moves[i % moves.length],
         durationSec: durations[i],
-        sceneDescription: template.scene,
+        sceneDescription,
         imagePrompt,
         videoPrompt,
-        subtitle: template.sub,
+        subtitle,
       },
       { visualStyle: form.visualStyle },
     )
@@ -111,7 +131,7 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
   const tags: IdeaTag[] = form.tags.length ? form.tags : ['短视频']
   return {
     id: uid(),
-    title: form.title.trim() || '未命名点子',
+    title: form.title.trim() || form.plan?.title?.trim() || form.concept?.trim().slice(0, 18) || '未命名点子',
     tags,
     visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle || '电影感写实',
     targetDurationSec: form.targetDurationSec,

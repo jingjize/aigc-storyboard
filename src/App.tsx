@@ -11,6 +11,7 @@ import { TemplateLibraryModal } from './components/TemplateLibraryModal'
 import { McpConnectModal } from './components/McpConnectModal'
 import { ModelSettingsModal } from './components/ModelSettingsModal'
 import { generateIdeaWithAiFallback } from './lib/aiClient'
+import { summarizeShot } from '../shared/ai/refineShot'
 import {
   createBlankShot,
   reorderShots,
@@ -382,6 +383,8 @@ export default function App() {
                   attachReferenceImages={shouldAttachReferenceImages(selected)}
                   referenceImages={collectIdeaReferenceImages(selected)}
                   promptLang={promptLang}
+                  prevShotSummary={summarizeShot(sortedShots[index - 1])}
+                  nextShotSummary={summarizeShot(sortedShots[index + 1])}
                   onChange={(next) => updateShot(shot.id, next)}
                   onMoveUp={() => moveShot(shot.id, -1)}
                   onMoveDown={() => moveShot(shot.id, 1)}

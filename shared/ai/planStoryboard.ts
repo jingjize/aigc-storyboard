@@ -1,0 +1,204 @@
+import type { IdeaTag, StoryboardPlan, StoryboardPlanShot, StoryboardStage } from '../../src/types/storyboard'
+import { extractJsonText, StoryboardParseError } from './parseStoryboard'
+import { suggestShotCount } from './storyboardPrompt'
+
+const STAGES: StoryboardStage[] = ['开场', '铺垫', '转折', '高潮', '收尾']
+
+export interface PlanStoryboardInput {
+  concept: string
+  title?: string
+  tags?: IdeaTag[]
+  visualStyle?: string
+  targetDurationSec?: number
+  shotCount?: number
+  characterNotes?: string
+  styleNotes?: string
+}
+
+function clampShotCount(value: number | undefined, duration: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.max(3, Math.min(12, Math.round(value)))
+  }
+  return Math.max(3, Math.min(12, suggestShotCount(duration)))
+}
+
+function distributeDurations(total: number, count: number): number[] {
+  const safeTotal = Math.max(count, total)
+  const base = Math.floor(safeTotal / count)
+  const rest = safeTotal - base * count
+  return Array.from({ length: count }, (_, i) => base + (i < rest ? 1 : 0))
+}
+
+function stageForIndex(index: number, count: number): StoryboardStage {
+  if (index === 0) return '开场'
+  if (index === count - 1) return '收尾'
+  if (index === count - 2 && count >= 4) return '高潮'
+  if (index === 1) return '铺垫'
+  return '转折'
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+}
+
+function pickString(record: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  }
+  return ''
+}
+
+function pickNumber(record: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+    if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value)
+  }
+  return null
+}
+
+export function normalizePlanInput(input: Partial<PlanStoryboardInput> & { ideaPrompt?: string }): PlanStoryboardInput {
+  const concept = (input.concept || input.ideaPrompt || '').trim()
+  const targetDurationSec =
+    typeof input.targetDurationSec === 'number' && input.targetDurationSec > 0 ? Math.round(input.targetDurationSec) : 30
+  return {
+    concept,
+    title: input.title?.trim() || undefined,
+    tags: input.tags,
+    visualStyle: input.visualStyle?.trim() || '电影感写实',
+    targetDurationSec,
+    shotCount: clampShotCount(input.shotCount, targetDurationSec),
+    characterNotes: input.characterNotes?.trim() || undefined,
+    styleNotes: input.styleNotes?.trim() || undefined,
+  }
+}
+
+export function buildLocalStoryboardPlan(raw: Partial<PlanStoryboardInput> & { ideaPrompt?: string }): StoryboardPlan {
+  const input = normalizePlanInput(raw)
+  const shotCount = input.shotCount ?? 5
+  const durations = distributeDurations(input.targetDurationSec ?? 30, shotCount)
+  const concept = input.concept || input.title || '未命名创意'
+  const title = input.title || concept.slice(0, 18) || '未命名点子'
+  const shots: StoryboardPlanShot[] = Array.from({ length: shotCount }, (_, index) => {
+    const stage = stageForIndex(index, shotCount)
+    return {
+      index: index + 1,
+      stage,
+      durationSec: durations[index],
+      visual: `${stage}：围绕「${concept}」展开第 ${index + 1} 镜核心画面与动作。`,
+      dialogueIntent:
+        stage === '开场' || stage === '收尾'
+          ? '无台词，仅环境音，用画面交代气氛。'
+          : `用一句精确台词推进「${concept}」的情绪，写明谁说话与原话。`,
+    }
+  })
+  return {
+    title,
+    visualStyle: input.visualStyle || '电影感写实',
+    shotCount,
+    targetDurationSec: input.targetDurationSec ?? 30,
+    pacing: `按 ${shotCount} 镜、合计 ${input.targetDurationSec ?? 30} 秒推进：开场建立，中段转折，高潮释放，收尾落地。`,
+    shots,
+  }
+}
+
+export function buildPlanStoryboardMessages(input: PlanStoryboardInput): Array<{ role: 'system' | 'user'; content: string }> {
+  const normalized = normalizePlanInput(input)
+  return [
+    {
+      role: 'system',
+      content: [
+        '你是分镜规划导演。只输出 JSON，不要解释。',
+        'JSON 结构必须是：{"title","visualStyle","shotCount","targetDurationSec","pacing","shots":[...]}。',
+        'shots 每项必须包含：index, stage, durationSec, visual, dialogueIntent。',
+        `stage 优先使用：${STAGES.join('、')}。`,
+        'shotCount 必须等于 shots 数量，durationSec 之和应等于 targetDurationSec。',
+        'visual 写核心画面与动作概要，dialogueIntent 写台词意图；无台词时明确写无台词。',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        '任务：分镜规划建议 / plan-storyboard',
+        `创意想法：${normalized.concept}`,
+        `可选标题：${normalized.title || '请推荐一个标题'}`,
+        `类型标签：${(normalized.tags ?? ['短视频']).join('、')}`,
+        `视觉风格：${normalized.visualStyle}`,
+        `目标总时长：${normalized.targetDurationSec} 秒`,
+        `期望分镜数量：${normalized.shotCount}`,
+        `人物备注：${normalized.characterNotes || '无'}`,
+        `画风备注：${normalized.styleNotes || '无'}`,
+        '请给出可执行的分镜规划建议。',
+      ].join('\n'),
+    },
+  ]
+}
+
+export function resizeStoryboardPlan(
+  plan: StoryboardPlan,
+  shotCount: number,
+  targetDurationSec: number,
+): StoryboardPlan {
+  const count = Math.max(3, Math.min(12, Math.round(shotCount) || plan.shotCount || 5))
+  const duration = Math.max(count, Math.round(targetDurationSec) || plan.targetDurationSec || 30)
+  const durations = distributeDurations(duration, count)
+  const shots: StoryboardPlanShot[] = Array.from({ length: count }, (_, index) => {
+    const existing = plan.shots[index]
+    return {
+      index: index + 1,
+      stage: existing?.stage || stageForIndex(index, count),
+      durationSec: durations[index],
+      visual: existing?.visual || `第 ${index + 1} 镜核心画面与动作。`,
+      dialogueIntent: existing?.dialogueIntent || '无台词，仅环境音',
+    }
+  })
+  return {
+    ...plan,
+    shotCount: count,
+    targetDurationSec: duration,
+    shots,
+  }
+}
+
+export function parseStoryboardPlan(raw: string, fallback: PlanStoryboardInput): StoryboardPlan {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(extractJsonText(raw)) as unknown
+  } catch (error) {
+    if (error instanceof StoryboardParseError) throw error
+    throw new StoryboardParseError('分镜规划 JSON 无法解析。')
+  }
+  const root = asRecord(parsed)
+  if (!root) throw new StoryboardParseError('分镜规划 JSON 根节点必须是对象。')
+  const local = buildLocalStoryboardPlan(fallback)
+  const list = Array.isArray(root.shots) ? root.shots : []
+  const shots = list
+    .map((item, index) => {
+      const record = asRecord(item)
+      if (!record) return null
+      return {
+        index: pickNumber(record, ['index', 'order', '序号']) ?? index + 1,
+        stage: pickString(record, ['stage', 'beat', '阶段', '阶段定位']) || local.shots[index]?.stage || '铺垫',
+        durationSec: Math.max(1, Math.round(pickNumber(record, ['durationSec', 'duration', '时长']) ?? local.shots[index]?.durationSec ?? 5)),
+        visual: pickString(record, ['visual', 'scene', '画面', '核心画面']) || local.shots[index]?.visual || `第 ${index + 1} 镜画面`,
+        dialogueIntent:
+          pickString(record, ['dialogueIntent', 'dialogue', '台词意图', '台词']) || local.shots[index]?.dialogueIntent || '无台词，仅环境音',
+      }
+    })
+    .filter((item): item is StoryboardPlanShot => Boolean(item))
+  const shotCount = shots.length || local.shotCount
+  const targetDurationSec =
+    pickNumber(root, ['targetDurationSec', 'duration', '总时长']) ??
+    shots.reduce((sum, shot) => sum + shot.durationSec, 0) ??
+    local.targetDurationSec
+  return {
+    title: pickString(root, ['title', '标题']) || local.title,
+    visualStyle: pickString(root, ['visualStyle', 'style', '风格']) || local.visualStyle,
+    shotCount,
+    targetDurationSec: Math.max(shotCount, Math.round(targetDurationSec)),
+    pacing: pickString(root, ['pacing', 'rhythm', '节奏', '整体节奏']) || local.pacing,
+    shots: shots.length ? shots : local.shots,
+  }
+}

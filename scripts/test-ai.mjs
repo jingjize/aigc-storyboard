@@ -164,6 +164,57 @@ try {
   })
   assert(fallback.response.status === 409 && fallback.payload.fallback === true, 'missing key should request local fallback')
 
+  const planFallback = await jsonFetch('/api/ai/plan-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '雨夜里女主捡到一封旧信，决定回到书店。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 30,
+      shotCount: 5,
+      tags: ['短视频'],
+    }),
+  })
+  assert(planFallback.response.ok, `plan fallback failed: ${JSON.stringify(planFallback.payload)}`)
+  assert(planFallback.payload.source === 'mock', 'missing key plan should use local mock')
+  assert(planFallback.payload.plan.shots.length === 5, 'mock plan should honor shotCount')
+  assert(
+    planFallback.payload.plan.shots.reduce((sum, shot) => sum + shot.durationSec, 0) === 30,
+    'mock plan durations should sum to targetDurationSec',
+  )
+  assert(planFallback.payload.plan.shots[0].stage && planFallback.payload.plan.shots[0].visual, 'mock plan shot missing stage/visual')
+
+  const refineFallback = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '细化 0-Xs 动作',
+      idea: { title: '雨巷旧信', visualStyle: '水彩绘本', characterLabels: ['女主'], styleLabel: '水彩夜景' },
+      shot: {
+        id: 'shot-fallback',
+        order: 0,
+        scale: '远景',
+        cameraMove: '固定',
+        durationSec: 6,
+        sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
+        subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+        imagePrompt: '分镜画面，远景，雨夜巷口 --ar 16:9',
+        videoPrompt: '推镜，雨夜巷口，24fps',
+        imageUrl: '/api/assets/keep-me.png',
+        imageSource: 'ai-gen',
+      },
+    }),
+  })
+  assert(refineFallback.response.ok, `refine fallback failed: ${JSON.stringify(refineFallback.payload)}`)
+  assert(refineFallback.payload.source === 'mock', 'missing key refine should use local mock')
+  assert(refineFallback.payload.shot.id === 'shot-fallback', 'refine fallback should keep shot id')
+  assert(refineFallback.payload.shot.imageUrl === '/api/assets/keep-me.png', 'refine fallback should keep preview image')
+  assert(String(refineFallback.payload.shot.sceneDescription).includes('AI 细化'), 'refine fallback should apply instruction')
+  assert(/[\u4e00-\u9fff]/.test(String(refineFallback.payload.shot.imagePrompt)), 'refine fallback imagePrompt should stay Chinese')
+  assert(String(refineFallback.payload.shot.imagePromptEn || '').includes('character reference'), 'refine fallback missing imagePromptEn')
+  assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(refineFallback.payload.shot.videoPrompt)), 'refine fallback missing timed action')
+  assert(/[“"].+[”"]/.test(String(refineFallback.payload.shot.subtitle)), 'refine fallback should keep precise dialogue')
+
   const saved = await jsonFetch('/api/ai/config', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -276,6 +327,79 @@ try {
       `videoPromptEn missing timed action end ${shot.durationSec}s: ${shot.videoPromptEn}`,
     )
   }
+
+  const planLlm = await jsonFetch('/api/ai/plan-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '雨夜里女主捡到一封旧信，决定回到书店。',
+      title: '雨巷旧信',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 45,
+      shotCount: 6,
+      tags: ['短视频'],
+    }),
+  })
+  assert(planLlm.response.ok, `plan llm failed: ${JSON.stringify(planLlm.payload)}`)
+  assert(planLlm.payload.source === 'llm', 'configured plan should use llm')
+  assert(planLlm.payload.plan.shots.length === 6, 'llm plan should honor shotCount')
+  assert(planLlm.payload.plan.targetDurationSec === 45, 'llm plan should honor targetDurationSec')
+  assert(planLlm.payload.plan.pacing, 'llm plan missing pacing')
+
+  const plannedStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '雨巷旧信',
+      concept: '雨夜里女主捡到一封旧信，决定回到书店。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 45,
+      shotCount: 6,
+      tags: ['短视频'],
+      templateId: 'watercolor',
+      plan: planLlm.payload.plan,
+    }),
+  })
+  assert(plannedStoryboard.response.ok, `planned storyboard failed: ${JSON.stringify(plannedStoryboard.payload)}`)
+  assert(plannedStoryboard.payload.shots.length === 6, 'generate-storyboard should honor shotCount')
+  assert(
+    plannedStoryboard.payload.shots.reduce((sum, shot) => sum + shot.durationSec, 0) === 45,
+    'generate-storyboard durations should sum to targetDurationSec',
+  )
+  for (const shot of plannedStoryboard.payload.shots) {
+    assert(/[\u4e00-\u9fff]/.test(String(shot.imagePrompt)), `planned imagePrompt should default to Chinese: ${shot.imagePrompt}`)
+    assert(String(shot.imagePromptEn || '').includes('character reference'), `planned imagePromptEn missing: ${shot.imagePromptEn}`)
+    assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(shot.videoPrompt)), `planned videoPrompt missing timed action: ${shot.videoPrompt}`)
+    assert(
+      String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /\d+\s*-\s*\d+s/.test(String(shot.subtitle))),
+      `planned subtitle missing precise dialogue: ${shot.subtitle}`,
+    )
+  }
+
+  const refineLlm = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '增强电影运镜',
+      idea: {
+        title: '雨巷旧信',
+        visualStyle: '水彩绘本',
+        characterLabels: ['女主'],
+        styleLabel: '水彩夜景',
+        prevShotSummary: '无',
+        nextShotSummary: '中景，书店门口',
+      },
+      shot: plannedStoryboard.payload.shots[0],
+    }),
+  })
+  assert(refineLlm.response.ok, `refine llm failed: ${JSON.stringify(refineLlm.payload)}`)
+  assert(refineLlm.payload.source === 'llm', 'configured refine should use llm')
+  assert(refineLlm.payload.shot.id === plannedStoryboard.payload.shots[0].id, 'refine llm should keep shot id')
+  assert(refineLlm.payload.shot.cameraMove === '跟镜', 'refine llm should apply camera instruction')
+  assert(/[\u4e00-\u9fff]/.test(String(refineLlm.payload.shot.imagePrompt)), 'refine llm imagePrompt should stay Chinese')
+  assert(String(refineLlm.payload.shot.imagePromptEn || '').includes('character reference'), 'refine llm missing imagePromptEn')
+  assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(refineLlm.payload.shot.videoPrompt)), 'refine llm missing timed action')
+  assert(/[“"].+[”"]/.test(String(refineLlm.payload.shot.subtitle)), 'refine llm should keep precise dialogue')
 
   const imageB64 = await jsonFetch('/api/ai/generate-image', {
     method: 'POST',
@@ -520,6 +644,42 @@ try {
     body: JSON.stringify({ title: '再次回退', visualStyle: '水彩', targetDurationSec: 30, tags: ['短视频'] }),
   })
   assert(fallbackAgain.response.status === 409 && fallbackAgain.payload.fallback === true, 'cleared key should fall back again')
+
+  const planFallbackAgain = await jsonFetch('/api/ai/plan-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '再次回退规划',
+      visualStyle: '水彩',
+      targetDurationSec: 30,
+      shotCount: 4,
+      tags: ['短视频'],
+    }),
+  })
+  assert(planFallbackAgain.response.ok && planFallbackAgain.payload.source === 'mock', 'cleared key plan should fall back to mock')
+  assert(planFallbackAgain.payload.plan.shots.length === 4, 'cleared key plan should honor shotCount')
+
+  const refineFallbackAgain = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '润色人物台词',
+      idea: { title: '再次回退', visualStyle: '水彩' },
+      shot: {
+        id: 'shot-fallback-again',
+        order: 0,
+        scale: '中景',
+        cameraMove: '固定',
+        durationSec: 5,
+        sceneDescription: '书店门口',
+        subtitle: '2-4s: 女主轻声说“如果门还开着，我想再问一次。”，口型与台词同步',
+        imagePrompt: '分镜画面，中景，书店门口 --ar 16:9',
+        videoPrompt: '固定镜头，书店门口，24fps',
+      },
+    }),
+  })
+  assert(refineFallbackAgain.response.ok && refineFallbackAgain.payload.source === 'mock', 'cleared key refine should fall back to mock')
+  assert(String(refineFallbackAgain.payload.shot.subtitle).includes('语气更清楚'), 'cleared key refine should polish dialogue')
 
   const uploaded = await jsonFetch('/api/assets', {
     method: 'POST',

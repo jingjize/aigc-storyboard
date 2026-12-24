@@ -93,10 +93,34 @@ export type MainView = 'board' | 'timeline'
 
 export type PromptLanguage = 'zh' | 'en'
 
+export type StoryboardStage = '开场' | '铺垫' | '转折' | '高潮' | '收尾'
+
+export interface StoryboardPlanShot {
+  index: number
+  stage: StoryboardStage | string
+  durationSec: number
+  visual: string
+  dialogueIntent: string
+}
+
+export interface StoryboardPlan {
+  title: string
+  visualStyle: string
+  shotCount: number
+  targetDurationSec: number
+  pacing: string
+  shots: StoryboardPlanShot[]
+}
+
 export interface NewIdeaForm {
   title: string
   tags: IdeaTag[]
   visualStyle: string
   targetDurationSec: number
   templateId?: string
+  concept?: string
+  shotCount?: number
+  characterNotes?: string
+  styleNotes?: string
+  plan?: StoryboardPlan
 }

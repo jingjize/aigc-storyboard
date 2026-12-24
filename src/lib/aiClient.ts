@@ -1,4 +1,6 @@
-import type { Idea, NewIdeaForm, Shot, StyleTemplate } from '../types/storyboard'
+import type { Idea, NewIdeaForm, Shot, StoryboardPlan, StyleTemplate } from '../types/storyboard'
+import { buildLocalStoryboardPlan } from '../../shared/ai/planStoryboard'
+import { applyLocalShotRefine, summarizeShot } from '../../shared/ai/refineShot'
 import { createIdeaFromForm, createIdeaFromShots } from './generateStoryboard'
 
 export type ImageProvider = 'openai' | 'wavespeed'
@@ -109,6 +111,103 @@ export async function testAiConnectivity(target: 'llm' | 'image' | 'both' = 'bot
     throw new AiClientError(payload.error || `连通性测试失败（HTTP ${response.status}）`, { status: response.status })
   }
   return { ok: Boolean(payload.ok), results: payload.results }
+}
+
+export async function planStoryboardWithFallback(
+  form: Pick<NewIdeaForm, 'title' | 'tags' | 'visualStyle' | 'targetDurationSec' | 'concept' | 'shotCount' | 'characterNotes' | 'styleNotes'>,
+): Promise<{ plan: StoryboardPlan; source: 'llm' | 'mock'; warning?: string }> {
+  const local = () =>
+    buildLocalStoryboardPlan({
+      concept: form.concept || form.title || '',
+      title: form.title,
+      tags: form.tags,
+      visualStyle: form.visualStyle,
+      targetDurationSec: form.targetDurationSec,
+      shotCount: form.shotCount,
+      characterNotes: form.characterNotes,
+      styleNotes: form.styleNotes,
+    })
+
+  try {
+    const response = await fetch('/api/ai/plan-storyboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form),
+    })
+    if (!response.ok) {
+      const error = await readError(response)
+      throw error
+    }
+    const payload = (await response.json()) as { plan?: StoryboardPlan; source?: 'llm' | 'mock' }
+    if (!payload.plan?.shots?.length) throw new AiClientError('分镜规划未返回有效建议。')
+    return { plan: payload.plan, source: payload.source === 'llm' ? 'llm' : 'mock' }
+  } catch (error) {
+    if (error instanceof AiClientError && error.status && error.status < 500 && error.status !== 404) throw error
+    return {
+      plan: local(),
+      source: 'mock',
+      warning: error instanceof Error ? error.message : '无法连接本地 AI 代理，已回退到本地模拟规划。',
+    }
+  }
+}
+
+export async function refineShotWithFallback(input: {
+  idea: {
+    title: string
+    visualStyle: string
+    characterLabels?: string[]
+    styleLabel?: string
+    prevShotSummary?: string
+    nextShotSummary?: string
+  }
+  shot: Shot
+  prevShot?: Shot
+  nextShot?: Shot
+  instruction: string
+}): Promise<{ shot: Shot; source: 'llm' | 'mock'; warning?: string }> {
+  const local = () =>
+    applyLocalShotRefine({
+      idea: {
+        ...input.idea,
+        prevShotSummary: input.idea.prevShotSummary || summarizeShot(input.prevShot),
+        nextShotSummary: input.idea.nextShotSummary || summarizeShot(input.nextShot),
+      },
+      shot: input.shot,
+      instruction: input.instruction,
+    })
+
+  try {
+    const response = await fetch('/api/ai/refine-shot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    if (!response.ok) {
+      const error = await readError(response)
+      throw error
+    }
+    const payload = (await response.json()) as { shot?: Shot; source?: 'llm' | 'mock' }
+    if (!payload.shot) throw new AiClientError('单镜头完善未返回有效结果。')
+    return {
+      shot: {
+        ...input.shot,
+        ...payload.shot,
+        id: input.shot.id,
+        order: input.shot.order,
+        imageUrl: input.shot.imageUrl,
+        imageSource: input.shot.imageSource,
+        imageLabel: input.shot.imageLabel,
+      },
+      source: payload.source === 'llm' ? 'llm' : 'mock',
+    }
+  } catch (error) {
+    if (error instanceof AiClientError && error.status && error.status < 500 && error.status !== 404) throw error
+    return {
+      shot: local(),
+      source: 'mock',
+      warning: error instanceof Error ? error.message : '无法连接本地 AI 代理，已回退到本地模拟完善。',
+    }
+  }
 }
 
 export async function generateIdeaWithAiFallback(
