@@ -1,6 +1,12 @@
 import { fetchImageAsDataUrl } from './imageResult'
 import { AiUpstreamError } from './openaiClient'
-import { WAVESPEED_DEFAULT_SIZE, type AiImageEndpointConfig } from './types'
+import {
+  WAVESPEED_DEFAULT_ASPECT_RATIO,
+  WAVESPEED_DEFAULT_OUTPUT_FORMAT,
+  WAVESPEED_DEFAULT_RESOLUTION,
+  WAVESPEED_DEFAULT_SIZE,
+  type AiImageEndpointConfig,
+} from './types'
 
 const TERMINAL_FAILURES = new Set(['failed', 'cancelled', 'timeout', 'deleted'])
 
@@ -8,6 +14,26 @@ export function joinWaveSpeedUrl(baseUrl: string, path: string): string {
   const base = baseUrl.trim().replace(/\/+$/, '')
   const suffix = path.trim().replace(/^\/+/, '')
   return suffix ? `${base}/${suffix}` : base
+}
+
+export function usesWaveSpeedAspectRatio(model: string): boolean {
+  const normalized = model.trim().replace(/^\/+/, '').toLowerCase()
+  return /(?:^|\/)bytedance\/seedream-v5(?:$|[./_-])/.test(normalized)
+}
+
+export function buildWaveSpeedSubmitBody(model: string, prompt: string): Record<string, string> {
+  if (usesWaveSpeedAspectRatio(model)) {
+    return {
+      prompt,
+      aspect_ratio: WAVESPEED_DEFAULT_ASPECT_RATIO,
+      resolution: WAVESPEED_DEFAULT_RESOLUTION,
+      output_format: WAVESPEED_DEFAULT_OUTPUT_FORMAT,
+    }
+  }
+  return {
+    prompt,
+    size: WAVESPEED_DEFAULT_SIZE,
+  }
 }
 
 function readPositiveInt(name: string, fallback: number): number {
@@ -161,10 +187,7 @@ export async function generateWaveSpeedImage(endpoint: AiImageEndpointConfig, pr
   const { response, payload } = await wavespeedFetch(endpoint, submitUrl, {
     method: 'POST',
     timeoutMs: 60000,
-    body: {
-      prompt,
-      size: WAVESPEED_DEFAULT_SIZE,
-    },
+    body: buildWaveSpeedSubmitBody(endpoint.model, prompt),
   })
   const data = assertWaveSpeedOk(response, payload, 'WaveSpeedAI 提交任务')
   const taskId = typeof data.id === 'string' ? data.id.trim() : ''

@@ -45,6 +45,12 @@ const WAVESPEED_PRESET = {
   model: 'wavespeed-ai/z-image/turbo',
 }
 
+const WAVESPEED_SEEDREAM_PRESET = {
+  provider: 'wavespeed' as const,
+  baseUrl: 'https://api.wavespeed.ai/api/v3',
+  model: 'bytedance/seedream-v5.5',
+}
+
 const EMPTY_DRAFT = {
   llm: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' },
   image: { provider: 'openai' as ImageProvider, baseUrl: 'https://api.openai.com/v1', model: 'dall-e-3', apiKey: '' },
@@ -96,12 +102,12 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
     setFeedback(`已填入 ${preset.name} 预设，请补全 API Key 后保存。`)
   }
 
-  const applyWaveSpeedPreset = () => {
+  const applyWaveSpeedPreset = (preset: typeof WAVESPEED_PRESET, label: string) => {
     setDraft((prev) => ({
       ...prev,
-      image: { ...prev.image, ...WAVESPEED_PRESET },
+      image: { ...prev.image, ...preset },
     }))
-    setFeedback('已填入 WaveSpeedAI 预设，请补全 API Key 后保存。')
+    setFeedback(`已填入 ${label} 预设，请补全 API Key 后保存。`)
   }
 
   const handleSave = async () => {
@@ -188,10 +194,17 @@ export function ModelSettingsModal({ open, onClose }: ModelSettingsModalProps) {
               ))}
               <button
                 type="button"
-                onClick={applyWaveSpeedPreset}
+                onClick={() => applyWaveSpeedPreset(WAVESPEED_PRESET, 'WaveSpeedAI')}
                 className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent"
               >
                 WaveSpeedAI
+              </button>
+              <button
+                type="button"
+                onClick={() => applyWaveSpeedPreset(WAVESPEED_SEEDREAM_PRESET, 'WaveSpeedAI · Seedream 5.5')}
+                className="border border-line px-3 py-1.5 text-xs text-ink hover:border-accent"
+              >
+                WaveSpeedAI · Seedream 5.5
               </button>
             </div>
           </div>
@@ -389,6 +402,9 @@ function ImageEndpointFields({
       {wavespeed && (
         <p className="mt-2 text-[11px] text-muted">
           连通性测试只做配置校验和非计费 GET 探测，不会发起真实生图 POST，避免误扣费。
+          {/seedream-v5/i.test(draft.model)
+            ? ' Seedream 5.5 等模型使用 aspect_ratio=16:9、resolution=1k、output_format=png，不传 size。'
+            : ' z-image/turbo 等模型使用 size=1280*720。'}
         </p>
       )}
       <button

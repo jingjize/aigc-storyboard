@@ -64,7 +64,11 @@ export const DEFAULT_IMAGE_MODEL = 'dall-e-3'
 export const DEFAULT_IMAGE_PROVIDER = 'openai' as const
 export const DEFAULT_WAVESPEED_BASE_URL = 'https://api.wavespeed.ai/api/v3'
 export const DEFAULT_WAVESPEED_IMAGE_MODEL = 'wavespeed-ai/z-image/turbo'
+export const WAVESPEED_SEEDREAM_V55_MODEL = 'bytedance/seedream-v5.5'
 export const WAVESPEED_DEFAULT_SIZE = '1280*720'
+export const WAVESPEED_DEFAULT_ASPECT_RATIO = '16:9'
+export const WAVESPEED_DEFAULT_RESOLUTION = '1k'
+export const WAVESPEED_DEFAULT_OUTPUT_FORMAT = 'png'
 
 export function normalizeImageProvider(value: unknown): ImageProvider {
   return value === 'wavespeed' ? 'wavespeed' : 'openai'

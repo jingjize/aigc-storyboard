@@ -59,7 +59,18 @@ function createPreviewPng(label) {
 
 const preview = createPreviewPng('mock-ai-frame')
 const wavespeedTasks = new Map()
-const wavespeedStats = { posts: 0, lastSize: '', lastModel: '', polls: 0 }
+const wavespeedStats = {
+  posts: 0,
+  lastSize: '',
+  lastModel: '',
+  lastPath: '',
+  lastBody: null,
+  polls: 0,
+}
+
+function usesSeedreamAspectRatio(model) {
+  return /(?:^|\/)bytedance\/seedream-v5(?:$|[./_-])/.test(String(model || '').toLowerCase())
+}
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -194,6 +205,8 @@ const server = createServer(async (req, res) => {
     wavespeedStats.posts += 1
     wavespeedStats.lastSize = String(body.size || '')
     wavespeedStats.lastModel = model
+    wavespeedStats.lastPath = path
+    wavespeedStats.lastBody = body
     if (model.includes('401') || auth.includes('invalid')) {
       send(res, 401, { code: 401, message: 'Invalid API key' })
       return
@@ -206,7 +219,23 @@ const server = createServer(async (req, res) => {
       send(res, 400, { code: 400, message: 'prompt is required' })
       return
     }
-    if (body.size !== '1280*720') {
+    if (usesSeedreamAspectRatio(model)) {
+      if (Object.prototype.hasOwnProperty.call(body, 'size')) {
+        send(res, 400, { code: 400, message: 'seedream models do not accept size' })
+        return
+      }
+      if (body.aspect_ratio !== '16:9' || body.resolution !== '1k' || body.output_format !== 'png') {
+        send(res, 400, {
+          code: 400,
+          message: `unexpected seedream params ${JSON.stringify({
+            aspect_ratio: body.aspect_ratio,
+            resolution: body.resolution,
+            output_format: body.output_format,
+          })}`,
+        })
+        return
+      }
+    } else if (body.size !== '1280*720') {
       send(res, 400, { code: 400, message: `unexpected size ${body.size}` })
       return
     }

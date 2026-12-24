@@ -21,7 +21,7 @@ npm run dev
 
 ## 真实 LLM / 生图接入
 
-顶栏「模型设置」可分别配置 LLM 与生图的 `Base URL`、`API Key`、`Model`，并提供 OpenAI、DeepSeek、硅基流动、OpenRouter、WaveSpeedAI 预设和连通性测试。任意兼容下列协议的服务都可以接入：
+顶栏「模型设置」可分别配置 LLM 与生图的 `Base URL`、`API Key`、`Model`，并提供 OpenAI、DeepSeek、硅基流动、OpenRouter、WaveSpeedAI、WaveSpeedAI · Seedream 5.5 预设和连通性测试。任意兼容下列协议的服务都可以接入：
 
 - 分镜生成：`POST {baseUrl}/chat/completions`
 - 分镜生图（默认）：`POST {baseUrl}/images/generations`
@@ -42,7 +42,7 @@ npm run dev
 
 新建点子时：已配置 LLM 则生成真实结构化分镜脚本，**不会自动全量生图**。在分镜卡片 16:9 预览框中按需点击「生成分镜图」。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url` 或 `b64_json`，由服务端拉取/解码后写入 `.storyboard-assets/`，并返回 `/api/assets/...`，避免把高清图塞进 JSON 与 `localStorage`。手动上传或粘贴参考图在开发模式下也会先落盘；静态无后端时继续回退 Base64，保证离线可用。
 
-选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`，默认模型为 `wavespeed-ai/z-image/turbo`，尺寸使用 `1280*720` 以适配 16:9 预览框。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
+选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`。`wavespeed-ai/z-image/turbo` 等模型提交 `{ prompt, size: "1280*720" }` 以适配 16:9 预览框。`bytedance/seedream-v5.5`（以及同类 `bytedance/seedream-v5*`）提交 `{ prompt, aspect_ratio: "16:9", resolution: "1k", output_format: "png" }`，不传 `size`。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试，完成后由服务端拉取并写入 `.storyboard-assets/`。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
 
 未配置 Key、或静态打包没有上述代理时，分镜与示意帧继续走原来的本地模拟逻辑，不影响离线编辑、`.storyboard-data.json` 同步和 stdio MCP Server。
 
@@ -87,7 +87,7 @@ npm run build:mcp
 npm run test:mcp
 ```
 
-AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、`b64_json` / `url` 生图落盘、`POST /api/assets` 上传、旧 Base64 自动迁移、路径穿越拒绝、WaveSpeedAI v3 异步轮询、401/500 报错和未配置回退）：
+AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、`b64_json` / `url` 生图落盘、`POST /api/assets` 上传、旧 Base64 自动迁移、路径穿越拒绝、WaveSpeedAI v3 异步轮询、Seedream 5.5 的 `aspect_ratio` 请求体、401/500 报错和未配置回退）：
 
 ```bash
 npm run test:ai
@@ -129,6 +129,6 @@ npm run preview
 - 时间轴预览：固定行高缩略图条按时长比例展示节奏，列表行展示画面描述、旁白/音效摘要与起止时间，点击跳转镜头
 - 导出：Markdown 分镜表与精简 JSON 下载
 - MCP：stdio Server 提供点子、镜头、模板与导出工具，并与网页共享本地 JSON 数据
-- 模型设置：OpenAI 兼容 LLM / 生图配置、WaveSpeedAI v3 异步生图、厂商预设、连通性测试与本地模拟回退
+- 模型设置：OpenAI 兼容 LLM / 生图配置、WaveSpeedAI v3 异步生图（含 Seedream 5.5）、厂商预设、连通性测试与本地模拟回退
 
 > 示例数据仅用于演示，非真实客户或生产内容。

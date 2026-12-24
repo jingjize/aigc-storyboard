@@ -291,7 +291,33 @@ try {
   const statsAfterGenerate = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
   assert(statsAfterGenerate.posts === 1, 'WaveSpeed submit POST should happen once without automatic retry')
   assert(statsAfterGenerate.lastSize === '1280*720', `WaveSpeed size should use asterisk separator: ${statsAfterGenerate.lastSize}`)
+  assert(statsAfterGenerate.lastPath === '/api/v3/wavespeed-ai/z-image/turbo', `z-image path mismatch: ${statsAfterGenerate.lastPath}`)
   assert(statsAfterGenerate.polls >= 2, 'WaveSpeed client should poll through processing to completed')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: { model: 'bytedance/seedream-v5.5' } }),
+  })
+  const seedreamImage = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9', ideaId: 'idea-seedream', shotId: 'shot-seedream' }),
+  })
+  assert(seedreamImage.response.ok, `Seedream image generation failed: ${JSON.stringify(seedreamImage.payload)}`)
+  assert(seedreamImage.payload.provider === 'wavespeed', 'expected wavespeed provider on Seedream response')
+  await assertPersistedAsset(seedreamImage.payload.imageUrl, 'Seedream 5.5')
+  const statsAfterSeedream = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
+  assert(statsAfterSeedream.posts === 2, 'Seedream submit POST should happen once without automatic retry')
+  assert(
+    statsAfterSeedream.lastPath === '/api/v3/bytedance/seedream-v5.5',
+    `Seedream path mismatch: ${statsAfterSeedream.lastPath}`,
+  )
+  assert(statsAfterSeedream.lastBody?.aspect_ratio === '16:9', 'Seedream request should send aspect_ratio 16:9')
+  assert(statsAfterSeedream.lastBody?.resolution === '1k', 'Seedream request should send resolution 1k')
+  assert(statsAfterSeedream.lastBody?.output_format === 'png', 'Seedream request should send output_format png')
+  assert(!Object.prototype.hasOwnProperty.call(statsAfterSeedream.lastBody || {}, 'size'), 'Seedream request must not include size')
+  assert(statsAfterSeedream.polls >= 4, 'Seedream client should poll through processing to completed')
 
   await jsonFetch('/api/ai/config', {
     method: 'PUT',
