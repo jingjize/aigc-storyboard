@@ -1,0 +1,362 @@
+import { MOCK_IDEAS } from '../src/data/mockIdeas'
+import { createBlankShot, createIdeaFromForm, reorderShots } from '../src/lib/generateStoryboard'
+import { toExportJson, toMarkdown } from '../src/lib/exportMarkdown'
+import { applyTemplateKeywords, applyTemplateToIdea, findTemplate, listTemplates } from '../src/lib/templates'
+import { touchIdea } from '../src/lib/storeNormalize'
+import type { CameraMove, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../src/types/storyboard'
+import { readSharedStore, updateSharedStore } from '../shared/sharedStore'
+
+const SCALES: ShotScale[] = ['特写', '近景', '中景', '全景', '远景', '大远景']
+const MOVES: CameraMove[] = ['固定', '推镜', '拉镜', '摇镜', '移镜', '跟镜', '环绕', '升降']
+const TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
+
+function uid(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+}
+
+function requireIdea(ideaId: string): Idea {
+  const idea = readSharedStore().ideas.find((item) => item.id === ideaId)
+  if (!idea) throw new Error(`未找到点子：${ideaId}`)
+  return idea
+}
+
+function summarizeIdea(idea: Idea) {
+  return {
+    id: idea.id,
+    title: idea.title,
+    tags: idea.tags,
+    visualStyle: idea.visualStyle,
+    targetDurationSec: idea.targetDurationSec,
+    shotCount: idea.shots.length,
+    templateId: idea.templateId ?? null,
+    templateName: idea.templateName ?? null,
+    isExample: Boolean(idea.isExample),
+    updatedAt: idea.updatedAt ?? idea.createdAt,
+  }
+}
+
+function publicShot(shot: Shot) {
+  return {
+    id: shot.id,
+    order: shot.order,
+    scale: shot.scale,
+    cameraMove: shot.cameraMove,
+    durationSec: shot.durationSec,
+    sceneDescription: shot.sceneDescription,
+    imagePrompt: shot.imagePrompt,
+    videoPrompt: shot.videoPrompt,
+    subtitle: shot.subtitle,
+    hasPreviewImage: Boolean(shot.imageUrl),
+    imageSource: shot.imageSource ?? null,
+    imageLabel: shot.imageLabel ?? null,
+  }
+}
+
+function publicIdea(idea: Idea) {
+  return {
+    ...summarizeIdea(idea),
+    createdAt: idea.createdAt,
+    appliedTemplateKeywords: idea.appliedTemplateKeywords ?? null,
+    shots: reorderShots(idea.shots).map(publicShot),
+  }
+}
+
+function normalizeIncomingShot(input: Partial<Shot>, order: number, template?: StyleTemplate): Shot {
+  const blank = createBlankShot(order, template)
+  const scale = input.scale && SCALES.includes(input.scale) ? input.scale : blank.scale
+  const cameraMove = input.cameraMove && MOVES.includes(input.cameraMove) ? input.cameraMove : blank.cameraMove
+  let imagePrompt = typeof input.imagePrompt === 'string' && input.imagePrompt ? input.imagePrompt : blank.imagePrompt
+  let videoPrompt = typeof input.videoPrompt === 'string' && input.videoPrompt ? input.videoPrompt : blank.videoPrompt
+  if (template) {
+    imagePrompt = applyTemplateKeywords(imagePrompt, template.imagePromptKeywords)
+    videoPrompt = applyTemplateKeywords(videoPrompt, template.videoPromptKeywords)
+  }
+  return {
+    id: typeof input.id === 'string' && input.id ? input.id : uid(),
+    order,
+    scale,
+    cameraMove,
+    durationSec: typeof input.durationSec === 'number' && input.durationSec > 0 ? input.durationSec : blank.durationSec,
+    sceneDescription:
+      typeof input.sceneDescription === 'string' && input.sceneDescription ? input.sceneDescription : blank.sceneDescription,
+    imagePrompt,
+    videoPrompt,
+    subtitle: typeof input.subtitle === 'string' ? input.subtitle : '',
+  }
+}
+
+export function listIdeas(options: { tag?: string; query?: string } = {}) {
+  const tag = options.tag?.trim()
+  const query = options.query?.trim().toLowerCase()
+  const ideas = readSharedStore().ideas.filter((idea) => {
+    const tagOk = !tag || tag === '全部' || idea.tags.includes(tag as IdeaTag)
+    const queryOk =
+      !query ||
+      idea.title.toLowerCase().includes(query) ||
+      idea.visualStyle.toLowerCase().includes(query) ||
+      idea.tags.some((item) => item.toLowerCase().includes(query))
+    return tagOk && queryOk
+  })
+  return { ideas: ideas.map(summarizeIdea), total: ideas.length }
+}
+
+export function getIdea(ideaId: string) {
+  return { idea: publicIdea(requireIdea(ideaId)) }
+}
+
+export function createIdea(input: {
+  title: string
+  tags?: IdeaTag[]
+  visualStyle?: string
+  targetDurationSec?: number
+  templateId?: string
+  shots?: Array<Partial<Shot>>
+}) {
+  const store = readSharedStore()
+  const template = findTemplate(input.templateId, store.customTemplates)
+  if (input.templateId && !template) {
+    throw new Error(`未找到风格模板：${input.templateId}`)
+  }
+  const tags = (input.tags ?? template?.defaultTags ?? ['短视频']).filter((tag) => TAGS.includes(tag))
+  const form: NewIdeaForm = {
+    title: input.title,
+    tags: tags.length ? tags : ['短视频'],
+    visualStyle: input.visualStyle?.trim() || template?.visualStyle || '电影感写实',
+    targetDurationSec: input.targetDurationSec ?? template?.defaultDurationSec ?? 30,
+    templateId: template?.id,
+  }
+
+  let idea = createIdeaFromForm(form, template)
+  if (input.shots?.length) {
+    idea = {
+      ...idea,
+      shots: input.shots.map((shot, index) => normalizeIncomingShot(shot, index, template)),
+    }
+  }
+  idea = touchIdea(idea)
+
+  updateSharedStore((current) => ({
+    ...current,
+    ideas: [idea, ...current.ideas],
+  }))
+  return { idea: publicIdea(idea) }
+}
+
+export function updateShot(input: {
+  ideaId: string
+  shotId?: string
+  shotIndex?: number
+  scale?: ShotScale
+  cameraMove?: CameraMove
+  durationSec?: number
+  sceneDescription?: string
+  imagePrompt?: string
+  videoPrompt?: string
+  subtitle?: string
+}) {
+  const idea = requireIdea(input.ideaId)
+  const shots = reorderShots(idea.shots)
+  const index =
+    typeof input.shotIndex === 'number'
+      ? input.shotIndex
+      : shots.findIndex((shot) => shot.id === input.shotId)
+  if (index < 0 || index >= shots.length) {
+    throw new Error('未找到指定镜头，请提供有效的 shotId 或 shotIndex。')
+  }
+
+  const current = shots[index]
+  const nextShot: Shot = {
+    ...current,
+    scale: input.scale ?? current.scale,
+    cameraMove: input.cameraMove ?? current.cameraMove,
+    durationSec: input.durationSec ?? current.durationSec,
+    sceneDescription: input.sceneDescription ?? current.sceneDescription,
+    imagePrompt: input.imagePrompt ?? current.imagePrompt,
+    videoPrompt: input.videoPrompt ?? current.videoPrompt,
+    subtitle: input.subtitle ?? current.subtitle,
+  }
+
+  const nextIdea = touchIdea({
+    ...idea,
+    shots: shots.map((shot, shotIndex) => (shotIndex === index ? nextShot : shot)),
+  })
+  updateSharedStore((store) => ({
+    ...store,
+    ideas: store.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
+  }))
+  return { idea: publicIdea(nextIdea), shot: publicShot(nextShot) }
+}
+
+export function addShot(input: {
+  ideaId: string
+  insertIndex?: number
+  scale?: ShotScale
+  cameraMove?: CameraMove
+  durationSec?: number
+  sceneDescription?: string
+  imagePrompt?: string
+  videoPrompt?: string
+  subtitle?: string
+}) {
+  const store = readSharedStore()
+  const idea = requireIdea(input.ideaId)
+  const template = findTemplate(idea.templateId, store.customTemplates)
+  const shots = reorderShots(idea.shots)
+  const insertIndex =
+    typeof input.insertIndex === 'number' ? Math.max(0, Math.min(input.insertIndex, shots.length)) : shots.length
+  const blank = normalizeIncomingShot(input, insertIndex, template)
+  const nextShots = [...shots.slice(0, insertIndex), blank, ...shots.slice(insertIndex)].map((shot, order) => ({
+    ...shot,
+    order,
+  }))
+  const nextIdea = touchIdea({ ...idea, shots: nextShots })
+  updateSharedStore((current) => ({
+    ...current,
+    ideas: current.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
+  }))
+  return { idea: publicIdea(nextIdea), shot: publicShot(blank) }
+}
+
+export function deleteShot(input: { ideaId: string; shotId?: string; shotIndex?: number }) {
+  const idea = requireIdea(input.ideaId)
+  if (idea.shots.length <= 1) {
+    throw new Error('每个点子至少保留 1 个镜头，无法删除最后一镜。')
+  }
+  const shots = reorderShots(idea.shots)
+  const index =
+    typeof input.shotIndex === 'number'
+      ? input.shotIndex
+      : shots.findIndex((shot) => shot.id === input.shotId)
+  if (index < 0 || index >= shots.length) {
+    throw new Error('未找到指定镜头，请提供有效的 shotId 或 shotIndex。')
+  }
+  const nextIdea = touchIdea({
+    ...idea,
+    shots: reorderShots(shots.filter((_, shotIndex) => shotIndex !== index)),
+  })
+  updateSharedStore((store) => ({
+    ...store,
+    ideas: store.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
+  }))
+  return { idea: publicIdea(nextIdea) }
+}
+
+export function listAllTemplates() {
+  const customTemplates = readSharedStore().customTemplates
+  return {
+    templates: listTemplates(customTemplates).map((template) => ({
+      id: template.id,
+      name: template.name,
+      subtitle: template.subtitle,
+      description: template.description,
+      defaultTags: template.defaultTags,
+      visualStyle: template.visualStyle,
+      defaultDurationSec: template.defaultDurationSec,
+      isCustom: Boolean(template.isCustom),
+    })),
+  }
+}
+
+export function applyTemplate(input: {
+  ideaId: string
+  templateId: string
+  syncTags?: boolean
+  refreshShotStyle?: boolean
+}) {
+  const store = readSharedStore()
+  const idea = requireIdea(input.ideaId)
+  const template = findTemplate(input.templateId, store.customTemplates)
+  if (!template) throw new Error(`未找到风格模板：${input.templateId}`)
+  const nextIdea = touchIdea(
+    applyTemplateToIdea(idea, template, {
+      syncTags: input.syncTags,
+      refreshShots: input.refreshShotStyle,
+    }),
+  )
+  updateSharedStore((current) => ({
+    ...current,
+    ideas: current.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
+  }))
+  return { idea: publicIdea(nextIdea) }
+}
+
+export function saveCustomTemplate(input: {
+  name: string
+  description?: string
+  ideaId?: string
+  visualStyle?: string
+  defaultTags?: IdeaTag[]
+  imagePromptKeywords?: string
+  videoPromptKeywords?: string
+  defaultDurationSec?: number
+}) {
+  const store = readSharedStore()
+  const sourceIdea = input.ideaId ? requireIdea(input.ideaId) : undefined
+  const sourceTemplate = sourceIdea ? findTemplate(sourceIdea.templateId, store.customTemplates) : undefined
+  const template: StyleTemplate = {
+    id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: input.name.trim() || '未命名模板',
+    subtitle: '自定义模板',
+    description: input.description?.trim() || sourceIdea?.visualStyle || input.visualStyle || input.name,
+    defaultTags: input.defaultTags?.length ? input.defaultTags : (sourceIdea?.tags ?? ['短视频']),
+    visualStyle: input.visualStyle?.trim() || sourceIdea?.visualStyle || input.name,
+    imagePromptKeywords:
+      input.imagePromptKeywords?.trim() ||
+      sourceIdea?.appliedTemplateKeywords?.image ||
+      sourceTemplate?.imagePromptKeywords ||
+      input.visualStyle ||
+      input.name,
+    videoPromptKeywords:
+      input.videoPromptKeywords?.trim() ||
+      sourceIdea?.appliedTemplateKeywords?.video ||
+      sourceTemplate?.videoPromptKeywords ||
+      'gentle cinematic motion',
+    defaultDurationSec: input.defaultDurationSec ?? sourceIdea?.targetDurationSec ?? 30,
+    recommendedShots: sourceIdea?.shots.map((shot) => ({ scale: shot.scale, cameraMove: shot.cameraMove })) ?? [
+      { scale: '中景', cameraMove: '固定' },
+    ],
+    previewTint: sourceTemplate?.previewTint ?? {
+      bg: '#1b2420',
+      bg2: '#314038',
+      accent: '#86b39a',
+      glow: '#d7eadc',
+      subject: '#eef6f0',
+      line: 'rgba(134,179,154,0.35)',
+    },
+    isCustom: true,
+  }
+
+  updateSharedStore((current) => ({
+    ...current,
+    customTemplates: [...current.customTemplates, template],
+  }))
+  return { template }
+}
+
+export function exportStoryboard(input: { ideaId: string; format: 'markdown' | 'json' }) {
+  const idea = requireIdea(input.ideaId)
+  if (input.format === 'json') {
+    return { format: 'json', ideaId: idea.id, content: toExportJson(idea) }
+  }
+  return { format: 'markdown', ideaId: idea.id, content: toMarkdown(idea) }
+}
+
+export function readIdeasResource() {
+  const store = readSharedStore()
+  return {
+    updatedAt: store.updatedAt,
+    ideas: store.ideas.map(publicIdea),
+  }
+}
+
+export function readTemplatesResource() {
+  return listAllTemplates()
+}
+
+export function resetStoreForTests() {
+  updateSharedStore(() => ({
+    ideas: structuredClone(MOCK_IDEAS),
+    customTemplates: [],
+    updatedAt: new Date().toISOString(),
+  }))
+}

@@ -1,0 +1,411 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { IdeaSidebar } from './components/IdeaSidebar'
+import { ShotCard } from './components/ShotCard'
+import { TimelineView } from './components/TimelineView'
+import { scrollToShot } from './lib/scroll'
+import { NewIdeaModal } from './components/NewIdeaModal'
+import { ExportModal } from './components/ExportModal'
+import { TemplateLibraryModal } from './components/TemplateLibraryModal'
+import { McpConnectModal } from './components/McpConnectModal'
+import {
+  createBlankShot,
+  createIdeaFromForm,
+  reorderShots,
+  totalDuration,
+} from './lib/generateStoryboard'
+import {
+  loadCustomTemplates,
+  loadIdeas,
+  loadSelectedId,
+  resetToMockIdeas,
+  saveCustomTemplates,
+  saveIdeas,
+  saveSelectedId,
+  syncSharedStore,
+} from './lib/storage'
+import { touchIdea } from './lib/storeNormalize'
+import { applyTemplateToIdea, createCustomTemplateFromIdea, findTemplate } from './lib/templates'
+import type { Idea, IdeaFilterTag, MainView, NewIdeaForm, Shot, StyleTemplate } from './types/storyboard'
+
+export default function App() {
+  const [ideas, setIdeas] = useState<Idea[]>(() => loadIdeas())
+  const [customTemplates, setCustomTemplates] = useState<StyleTemplate[]>(() => loadCustomTemplates())
+  const [selectedId, setSelectedId] = useState<string | null>(() => loadSelectedId(loadIdeas()))
+  const [filterTag, setFilterTag] = useState<IdeaFilterTag>('全部')
+  const [search, setSearch] = useState('')
+  const [mainView, setMainView] = useState<MainView>('board')
+  const [highlightedShotId, setHighlightedShotId] = useState<string | null>(null)
+  const [newModalOpen, setNewModalOpen] = useState(false)
+  const [newIdeaTemplateId, setNewIdeaTemplateId] = useState<string | undefined>(undefined)
+  const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [mcpOpen, setMcpOpen] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const [storageError, setStorageError] = useState<string | null>(null)
+  const [syncMode, setSyncMode] = useState<'file' | 'local' | 'unknown'>('unknown')
+  const [syncing, setSyncing] = useState(false)
+
+  const selected = ideas.find((idea) => idea.id === selectedId) ?? null
+  const selectedTemplate = useMemo(
+    () => findTemplate(selected?.templateId, customTemplates),
+    [selected?.templateId, customTemplates],
+  )
+
+  useEffect(() => {
+    saveSelectedId(selectedId)
+  }, [selectedId])
+
+  const applySync = useCallback(async (showBusy = false) => {
+    if (showBusy) setSyncing(true)
+    try {
+      const result = await syncSharedStore()
+      setIdeas(result.ideas)
+      setCustomTemplates(result.customTemplates)
+      setSyncMode(result.mode)
+      setSelectedId((current) =>
+        current && result.ideas.some((idea) => idea.id === current) ? current : (result.ideas[0]?.id ?? null),
+      )
+    } finally {
+      if (showBusy) setSyncing(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void applySync()
+    }, 0)
+    const onFocus = () => {
+      void applySync()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void applySync()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [applySync])
+
+  const commitIdeas = useCallback((next: Idea[]) => {
+    setIdeas(next)
+    const result = saveIdeas(next)
+    setStorageError(result.ok ? null : (result.message ?? '保存到本地失败'))
+  }, [])
+
+  const updateIdea = useCallback((id: string, updater: (idea: Idea) => Idea) => {
+    setIdeas((prev) => {
+      const next = prev.map((idea) => (idea.id === id ? touchIdea(updater(idea)) : idea))
+      const result = saveIdeas(next)
+      setStorageError(result.ok ? null : (result.message ?? '保存到本地失败'))
+      return next
+    })
+  }, [])
+
+  const persistCustomTemplates = (next: StyleTemplate[]) => {
+    setCustomTemplates(next)
+    const result = saveCustomTemplates(next)
+    if (!result.ok) setStorageError(result.message ?? '自定义模板保存失败')
+  }
+
+  const openNewIdea = (templateId?: string) => {
+    setNewIdeaTemplateId(templateId)
+    setNewModalOpen(true)
+  }
+
+  const handleNewIdea = (form: NewIdeaForm) => {
+    setGenerating(true)
+    window.setTimeout(() => {
+      const template = findTemplate(form.templateId, customTemplates)
+      const idea = touchIdea(createIdeaFromForm(form, template))
+      setIdeas((prev) => {
+        const next = [idea, ...prev]
+        const result = saveIdeas(next)
+        setStorageError(result.ok ? null : (result.message ?? '保存到本地失败'))
+        return next
+      })
+      setSelectedId(idea.id)
+      setMainView('board')
+      setHighlightedShotId(null)
+      setGenerating(false)
+      setNewModalOpen(false)
+      setNewIdeaTemplateId(undefined)
+    }, 900)
+  }
+
+  const handleReset = () => {
+    const fresh = resetToMockIdeas()
+    commitIdeas(fresh)
+    setSelectedId(fresh[0]?.id ?? null)
+    setHighlightedShotId(null)
+    setFilterTag('全部')
+    setSearch('')
+    setMainView('board')
+  }
+
+  const updateShot = (shotId: string, shot: Shot) => {
+    if (!selected) return
+    updateIdea(selected.id, (idea) => ({
+      ...idea,
+      shots: idea.shots.map((item) => (item.id === shotId ? shot : item)),
+    }))
+  }
+
+  const addShot = () => {
+    if (!selected) return
+    const shots = reorderShots(selected.shots)
+    updateIdea(selected.id, (idea) => ({
+      ...idea,
+      shots: [...shots, createBlankShot(shots.length, selectedTemplate)],
+    }))
+  }
+
+  const moveShot = (shotId: string, direction: -1 | 1) => {
+    if (!selected) return
+    const shots = reorderShots(selected.shots)
+    const index = shots.findIndex((shot) => shot.id === shotId)
+    const next = index + direction
+    if (index < 0 || next < 0 || next >= shots.length) return
+    const swapped = [...shots]
+    ;[swapped[index], swapped[next]] = [swapped[next], swapped[index]]
+    updateIdea(selected.id, (idea) => ({
+      ...idea,
+      shots: swapped.map((shot, order) => ({ ...shot, order })),
+    }))
+  }
+
+  const deleteShot = (shotId: string) => {
+    if (!selected || selected.shots.length <= 1) return
+    updateIdea(selected.id, (idea) => ({
+      ...idea,
+      shots: reorderShots(idea.shots.filter((shot) => shot.id !== shotId)),
+    }))
+  }
+
+  const jumpToShot = (shotId: string) => {
+    setHighlightedShotId(shotId)
+    setMainView('board')
+    window.requestAnimationFrame(() => scrollToShot(shotId))
+  }
+
+  const sortedShots = selected ? reorderShots(selected.shots) : []
+
+  return (
+    <div className="flex h-full min-h-screen bg-workspace text-ink">
+      <IdeaSidebar
+        ideas={ideas}
+        selectedId={selectedId}
+        filterTag={filterTag}
+        search={search}
+        onFilterChange={setFilterTag}
+        onSearchChange={setSearch}
+        onSelect={(id) => {
+          setSelectedId(id)
+          setHighlightedShotId(null)
+        }}
+        onNewIdea={() => openNewIdea()}
+        onOpenTemplates={() => setTemplateLibraryOpen(true)}
+        onResetExamples={handleReset}
+        onSync={() => {
+          void applySync(true)
+        }}
+      />
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-6 py-4">
+          <div className="min-w-0">
+            <p className="text-xs tracking-[0.16em] text-muted">导演分镜本</p>
+            <h1 className="truncate text-xl">
+              {selected ? selected.title : '选择一个点子开始编辑'}
+            </h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex border border-line bg-[#fffaf2] p-0.5">
+              <button
+                type="button"
+                onClick={() => setMainView('board')}
+                className={`px-3 py-1.5 text-xs transition ${
+                  mainView === 'board' ? 'bg-accent text-[#fff8ef]' : 'text-muted hover:text-ink'
+                }`}
+              >
+                分镜画板
+              </button>
+              <button
+                type="button"
+                onClick={() => setMainView('timeline')}
+                className={`px-3 py-1.5 text-xs transition ${
+                  mainView === 'timeline' ? 'bg-accent text-[#fff8ef]' : 'text-muted hover:text-ink'
+                }`}
+              >
+                时间轴预览
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTemplateLibraryOpen(true)}
+              className="border border-line px-4 py-2 text-sm text-ink hover:border-accent"
+            >
+              模板库 / 套用模板
+            </button>
+            <button
+              type="button"
+              onClick={() => setMcpOpen(true)}
+              className="border border-line px-4 py-2 text-sm text-ink hover:border-accent"
+            >
+              MCP 接入
+            </button>
+            <button
+              type="button"
+              disabled={!selected}
+              onClick={() => setExportOpen(true)}
+              className="border border-line px-4 py-2 text-sm text-ink hover:border-accent disabled:opacity-40"
+            >
+              导出脚本
+            </button>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-6">
+          {!selected ? (
+            <p className="text-center text-muted">从左侧选择示例点子，或点击「新建点子」创建分镜脚本。</p>
+          ) : mainView === 'timeline' ? (
+            <TimelineView
+              idea={selected}
+              highlightedShotId={highlightedShotId}
+              previewTint={selectedTemplate?.previewTint}
+              onSelectShot={jumpToShot}
+            />
+          ) : (
+            <div className="mx-auto max-w-6xl space-y-4">
+              {storageError && (
+                <p className="border border-red-800/30 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+                  {storageError}
+                </p>
+              )}
+              <div className="border border-line bg-surface p-4">
+                <IdeaMeta idea={selected} onOpenTemplates={() => setTemplateLibraryOpen(true)} />
+              </div>
+              {sortedShots.map((shot, index) => (
+                <ShotCard
+                  key={shot.id}
+                  shot={shot}
+                  index={index}
+                  highlighted={shot.id === highlightedShotId}
+                  ideaTitle={selected.title}
+                  visualStyle={selected.visualStyle}
+                  tags={selected.tags}
+                  previewTint={selectedTemplate?.previewTint}
+                  onChange={(next) => updateShot(shot.id, next)}
+                  onMoveUp={() => moveShot(shot.id, -1)}
+                  onMoveDown={() => moveShot(shot.id, 1)}
+                  onDelete={() => deleteShot(shot.id)}
+                  canMoveUp={index > 0}
+                  canMoveDown={index < sortedShots.length - 1}
+                  canDelete={sortedShots.length > 1}
+                />
+              ))}
+              <button
+                type="button"
+                onClick={addShot}
+                className="w-full border border-dashed border-line py-4 text-sm text-muted transition hover:border-accent hover:text-accent"
+              >
+                ＋ 新增镜头
+              </button>
+            </div>
+          )}
+        </div>
+      </main>
+
+      <NewIdeaModal
+        key={newModalOpen ? `new-idea-open-${newIdeaTemplateId ?? 'none'}` : 'new-idea-closed'}
+        open={newModalOpen}
+        generating={generating}
+        templates={customTemplates}
+        initialTemplateId={newIdeaTemplateId}
+        onClose={() => {
+          if (!generating) {
+            setNewModalOpen(false)
+            setNewIdeaTemplateId(undefined)
+          }
+        }}
+        onSubmit={handleNewIdea}
+      />
+      <TemplateLibraryModal
+        key={templateLibraryOpen ? `template-library-${selected?.id ?? 'none'}` : 'template-library-closed'}
+        open={templateLibraryOpen}
+        idea={selected}
+        templates={customTemplates}
+        onClose={() => setTemplateLibraryOpen(false)}
+        onApply={(template, options) => {
+          if (!selected) return
+          updateIdea(selected.id, (idea) => applyTemplateToIdea(idea, template, options))
+        }}
+        onSaveCustom={(name, description) => {
+          if (!selected) return
+          persistCustomTemplates([
+            ...customTemplates,
+            createCustomTemplateFromIdea(selected, name, description, customTemplates),
+          ])
+        }}
+        onCreateIdea={(template) => {
+          setTemplateLibraryOpen(false)
+          openNewIdea(template.id)
+        }}
+        onDeleteCustom={(templateId) => {
+          persistCustomTemplates(customTemplates.filter((item) => item.id !== templateId))
+        }}
+      />
+      <McpConnectModal
+        open={mcpOpen}
+        syncMode={syncMode}
+        syncing={syncing}
+        onClose={() => setMcpOpen(false)}
+        onSync={() => {
+          void applySync(true)
+        }}
+      />
+      <ExportModal
+        key={exportOpen ? 'export-open' : 'export-closed'}
+        open={exportOpen}
+        idea={selected}
+        onClose={() => setExportOpen(false)}
+      />
+    </div>
+  )
+}
+
+function IdeaMeta({ idea, onOpenTemplates }: { idea: Idea; onOpenTemplates: () => void }) {
+  const duration = totalDuration(idea.shots)
+  return (
+    <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+      <p>
+        <span className="text-muted">风格 </span>
+        {idea.visualStyle}
+      </p>
+      <p>
+        <span className="text-muted">目标 </span>
+        {idea.targetDurationSec}s
+      </p>
+      <p>
+        <span className="text-muted">当前合计 </span>
+        <span className="text-accent">{duration}s</span>
+      </p>
+      <p>
+        <span className="text-muted">镜头 </span>
+        {idea.shots.length} 个
+      </p>
+      {idea.templateName && (
+        <button
+          type="button"
+          onClick={onOpenTemplates}
+          className="border border-accent px-2 py-0.5 text-xs text-accent hover:bg-[#fff8ef]"
+        >
+          模板 · {idea.templateName}
+        </button>
+      )}
+      {idea.isExample && <p className="text-accent">示例数据</p>}
+    </div>
+  )
+}

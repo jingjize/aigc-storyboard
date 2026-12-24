@@ -1,0 +1,69 @@
+import type { Idea } from '../types/storyboard'
+import { reorderShots, totalDuration } from './generateStoryboard'
+import { previewStatusLabel } from './preview'
+
+export function toMarkdown(idea: Idea): string {
+  const shots = reorderShots(idea.shots)
+  const lines = [
+    `# 分镜脚本：${idea.title}`,
+    '',
+    `- **标签**：${idea.tags.join('、')}`,
+    `- **视觉风格**：${idea.visualStyle}`,
+    `- **目标时长**：${idea.targetDurationSec}s（当前镜头合计 ${totalDuration(shots)}s）`,
+  ]
+  if (idea.templateName) {
+    lines.push(`- **风格模板**：${idea.templateName}`)
+  }
+  if (idea.isExample) {
+    lines.push('- **备注**：示例数据')
+  }
+  lines.push('', '---', '')
+
+  shots.forEach((shot, index) => {
+    lines.push(
+      `## 镜头 ${index + 1}`,
+      '',
+      '| 字段 | 内容 |',
+      '| --- | --- |',
+      `| 景别 | ${shot.scale} |`,
+      `| 运镜 | ${shot.cameraMove} |`,
+      `| 时长 | ${shot.durationSec}s |`,
+      `| 画面预览 | ${previewStatusLabel(shot)} |`,
+      `| 画面描述 | ${shot.sceneDescription.replace(/\|/g, '\\|')} |`,
+      `| 生图 Prompt | \`${shot.imagePrompt}\` |`,
+      `| 生视频 Prompt | \`${shot.videoPrompt}\` |`,
+      `| 字幕 | ${shot.subtitle.replace(/\|/g, '\\|')} |`,
+      '',
+    )
+  })
+
+  return lines.join('\n')
+}
+
+export function toExportJson(idea: Idea) {
+  return {
+    id: idea.id,
+    title: idea.title,
+    tags: idea.tags,
+    visualStyle: idea.visualStyle,
+    targetDurationSec: idea.targetDurationSec,
+    createdAt: idea.createdAt,
+    isExample: idea.isExample ?? false,
+    templateId: idea.templateId ?? null,
+    templateName: idea.templateName ?? null,
+    shots: reorderShots(idea.shots).map((shot) => ({
+      id: shot.id,
+      order: shot.order,
+      scale: shot.scale,
+      cameraMove: shot.cameraMove,
+      durationSec: shot.durationSec,
+      sceneDescription: shot.sceneDescription,
+      imagePrompt: shot.imagePrompt,
+      videoPrompt: shot.videoPrompt,
+      subtitle: shot.subtitle,
+      hasPreviewImage: Boolean(shot.imageUrl),
+      imageSource: shot.imageSource ?? null,
+      imageLabel: shot.imageLabel ?? previewStatusLabel(shot),
+    })),
+  }
+}
