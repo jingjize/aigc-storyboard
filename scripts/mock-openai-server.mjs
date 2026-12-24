@@ -105,16 +105,67 @@ function pickNumber(text, patterns, fallback) {
   return fallback
 }
 
-function timedVideoPrompt(durationSec, cameraMove, scene, dialogue) {
-  const mid = Math.max(1, Math.min(durationSec - 1, 2))
-  const end = durationSec
-  return `按镜头时长完成动作与运镜，${cameraMove}，${scene}，24fps。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图; 0-${mid}s: 主体进入画面并建立动作起点，镜头${cameraMove}; ${mid}-${Math.max(mid + 1, end - 1)}s: ${dialogue}; ${Math.max(mid + 1, end - 1)}-${end}s: 主体完成收束动作，镜头${cameraMove}并停在结束构图`
+function buildBeats(durationSec, scale, cameraMove, scene, dialogue) {
+  const end = Math.max(1, durationSec)
+  if (end < 4) {
+    return [
+      {
+        id: 'beat-1',
+        startSec: 0,
+        endSec: end,
+        shotType: scale,
+        cameraMove,
+        action: `${scene}，人物动作与空间关系一次交代清楚。`,
+        dialogue,
+      },
+    ]
+  }
+  const mid = Math.max(1, Math.round(end / 3))
+  const late = Math.max(mid + 1, Math.round((end * 2) / 3))
+  return [
+    {
+      id: 'beat-1',
+      startSec: 0,
+      endSec: mid,
+      shotType: scale,
+      cameraMove,
+      action: `${scene}，先交代空间位置和人物朝向。`,
+      dialogue: /无台词/.test(dialogue) ? dialogue : undefined,
+    },
+    {
+      id: 'beat-2',
+      startSec: mid,
+      endSec: Math.min(end, late),
+      shotType: scale === '特写' ? '近景' : '特写',
+      cameraMove: cameraMove === '固定' ? '推镜' : '跟拍',
+      action: `${scene}，动作推进到表情或关键道具。`,
+      dialogue: /无台词/.test(dialogue) ? undefined : dialogue,
+    },
+    {
+      id: 'beat-3',
+      startSec: Math.min(end - 1, late),
+      endSec: end,
+      shotType: '中景',
+      cameraMove: '固定',
+      action: `${scene}，动作落到可剪辑的结束构图。`,
+    },
+  ].filter((beat) => beat.endSec > beat.startSec)
 }
 
-function timedVideoPromptEn(durationSec, cameraMove, dialogue) {
-  const mid = Math.max(1, Math.min(durationSec - 1, 2))
-  const end = durationSec
-  return `cinematic ${cameraMove} shot, 24fps. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image; 0-${mid}s: subject enters, camera ${cameraMove}; ${mid}-${Math.max(mid + 1, end - 1)}s: ${dialogue}; ${Math.max(mid + 1, end - 1)}-${end}s: subject completes the closing action, camera holds the ending frame`
+function timedVideoPrompt(durationSec, scale, cameraMove, scene, dialogue) {
+  const beats = buildBeats(durationSec, scale, cameraMove, scene, dialogue)
+  return [
+    '人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图',
+    ...beats.map((beat) => `${beat.startSec}-${beat.endSec}s｜${beat.shotType}｜${beat.cameraMove}：${beat.action}${beat.dialogue ? `（台词：${beat.dialogue}）` : ''}`),
+  ].join('\n')
+}
+
+function timedVideoPromptEn(durationSec, scale, cameraMove, scene, dialogue) {
+  const beats = buildBeats(durationSec, scale, cameraMove, scene, dialogue)
+  return [
+    'character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image',
+    ...beats.map((beat) => `${beat.startSec}-${beat.endSec}s｜${beat.shotType}｜${beat.cameraMove}: ${beat.action}${beat.dialogue ? ` (dialogue: ${beat.dialogue})` : ''}`),
+  ].join('\n')
 }
 
 const BASE_SHOTS = [
@@ -155,6 +206,7 @@ const BASE_SHOTS = [
 function buildShot(index, durationSec) {
   const base = BASE_SHOTS[index % BASE_SHOTS.length]
   const scene = index < BASE_SHOTS.length ? base.sceneDescription : `${base.sceneDescription}（续写第 ${index + 1} 镜）`
+  const beats = buildBeats(durationSec, base.scale, base.cameraMove, scene, base.subtitle)
   return {
     scale: base.scale,
     cameraMove: base.cameraMove,
@@ -162,10 +214,11 @@ function buildShot(index, durationSec) {
     sceneDescription: scene,
     subtitle: base.subtitle,
     audio: base.audio,
+    beats,
     imagePrompt: `分镜画面，${base.scale}，${scene}，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`,
-    videoPrompt: timedVideoPrompt(durationSec, base.cameraMove, scene, base.subtitle),
+    videoPrompt: timedVideoPrompt(durationSec, base.scale, base.cameraMove, scene, base.subtitle),
     imagePromptEn: `storyboard frame, ${scene} --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`,
-    videoPromptEn: timedVideoPromptEn(durationSec, base.cameraMove, base.dialogueEn),
+    videoPromptEn: timedVideoPromptEn(durationSec, base.scale, base.cameraMove, scene, base.dialogueEn),
   }
 }
 
@@ -222,6 +275,7 @@ function refinePayload(fenced, userText) {
   const dialogue = /台词|对白|润色/.test(instruction)
     ? '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，语气更清楚，口型与台词同步'
     : '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步'
+  const beats = buildBeats(durationSec, '远景', cameraMove, scene, dialogue)
   const json = JSON.stringify(
     {
       shotType: '远景',
@@ -230,10 +284,11 @@ function refinePayload(fenced, userText) {
       visual: scene,
       dialogue,
       audio: '远处雨声与低沉弦乐',
+      beats,
       imagePrompt: `分镜画面，远景，${scene}，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`,
-      videoPrompt: timedVideoPrompt(durationSec, cameraMove, scene, dialogue),
+      videoPrompt: timedVideoPrompt(durationSec, '远景', cameraMove, scene, dialogue),
       imagePromptEn: `rainy alley at night, paper lantern, cinematic wide shot --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`,
-      videoPromptEn: timedVideoPromptEn(durationSec, cameraMove, 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line'),
+      videoPromptEn: timedVideoPromptEn(durationSec, '远景', cameraMove, scene, 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line'),
     },
     null,
     2,

@@ -28,6 +28,10 @@ export function toMarkdown(idea: Idea): string {
       `| 景别 | ${shot.scale} |`,
       `| 运镜 | ${shot.cameraMove} |`,
       `| 时长 | ${shot.durationSec}s |`,
+      `| 时间段节拍 | ${(shot.beats ?? [])
+        .map((beat) => `${beat.startSec}-${beat.endSec}s ${beat.shotType}/${beat.cameraMove}：${beat.action}`)
+        .join('；')
+        .replace(/\|/g, '\\|') || '—'} |`,
       `| 画面预览 | ${previewStatusLabel(shot)} |`,
       `| 画面描述 | ${shot.sceneDescription.replace(/\|/g, '\\|')} |`,
       `| 生图 Prompt | \`${shot.imagePrompt}\` |`,
@@ -67,6 +71,7 @@ export function toExportJson(idea: Idea) {
       videoPromptEn: shot.videoPromptEn ?? '',
       subtitle: shot.subtitle,
       audio: shot.audio ?? '',
+      beats: shot.beats ?? [],
       hasPreviewImage: Boolean(shot.imageUrl),
       imageSource: shot.imageSource ?? null,
       imageLabel: shot.imageLabel ?? previewStatusLabel(shot),

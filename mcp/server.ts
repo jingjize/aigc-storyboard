@@ -31,6 +31,20 @@ const shotInputSchema = z.object({
   imagePromptEn: z.string().optional(),
   videoPromptEn: z.string().optional(),
   subtitle: z.string().optional(),
+  audio: z.string().optional(),
+  beats: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        startSec: z.number(),
+        endSec: z.number(),
+        shotType: z.string(),
+        cameraMove: z.string(),
+        action: z.string(),
+        dialogue: z.string().optional(),
+      }),
+    )
+    .optional(),
 })
 
 function jsonResult(data: unknown) {

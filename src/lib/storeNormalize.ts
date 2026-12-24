@@ -112,7 +112,7 @@ export function normalizeTemplate(value: unknown): StyleTemplate | null {
 
 export function createInitialStore(): StoryboardStore {
   return {
-    ideas: structuredClone(MOCK_IDEAS),
+    ideas: normalizeIdeas(structuredClone(MOCK_IDEAS)),
     customTemplates: [],
     updatedAt: new Date().toISOString(),
   }

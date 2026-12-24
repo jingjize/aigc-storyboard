@@ -50,6 +50,7 @@ function publicShot(shot: Shot) {
     videoPromptEn: shot.videoPromptEn ?? '',
     subtitle: shot.subtitle,
     audio: shot.audio ?? '',
+    beats: shot.beats ?? [],
     hasPreviewImage: Boolean(shot.imageUrl),
     imageSource: shot.imageSource ?? null,
     imageLabel: shot.imageLabel ?? null,
@@ -92,6 +93,7 @@ function normalizeIncomingShot(input: Partial<Shot>, order: number, template?: S
     videoPromptEn: typeof input.videoPromptEn === 'string' ? input.videoPromptEn : blank.videoPromptEn,
     subtitle: typeof input.subtitle === 'string' ? input.subtitle : blank.subtitle,
     audio: typeof input.audio === 'string' ? input.audio : '',
+    beats: Array.isArray(input.beats) ? input.beats : blank.beats,
   })
 }
 
@@ -188,17 +190,32 @@ export function updateShot(input: {
     imagePromptEn: input.imagePromptEn ?? current.imagePromptEn,
     videoPromptEn: input.videoPromptEn ?? current.videoPromptEn,
     subtitle: input.subtitle ?? current.subtitle,
+    beats:
+      input.scale || input.cameraMove || input.durationSec || input.sceneDescription || input.subtitle
+        ? undefined
+        : current.beats,
+  }
+  const enriched = enrichShotPrompts(nextShot)
+  const persisted: Shot = {
+    ...enriched,
+    scale: input.scale ?? enriched.scale,
+    cameraMove: input.cameraMove ?? enriched.cameraMove,
+    durationSec: input.durationSec ?? enriched.durationSec,
+    sceneDescription: input.sceneDescription ?? enriched.sceneDescription,
+    subtitle: input.subtitle ?? enriched.subtitle,
+    videoPrompt: input.videoPrompt ?? enriched.videoPrompt,
+    videoPromptEn: input.videoPromptEn ?? enriched.videoPromptEn,
   }
 
   const nextIdea = touchIdea({
     ...idea,
-    shots: shots.map((shot, shotIndex) => (shotIndex === index ? nextShot : shot)),
+    shots: shots.map((shot, shotIndex) => (shotIndex === index ? persisted : shot)),
   })
   updateSharedStore((store) => ({
     ...store,
     ideas: store.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
   }))
-  return { idea: publicIdea(nextIdea), shot: publicShot(nextShot) }
+  return { idea: publicIdea(nextIdea), shot: publicShot(persisted) }
 }
 
 export function addShot(input: {

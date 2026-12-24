@@ -113,7 +113,8 @@ await modal.getByLabel('分镜数量').fill('6')
 await modal.getByLabel('目标总时长（秒）').fill('45')
 await modal.getByRole('button', { name: '按方案生成完整分镜并保存' }).click()
 await page.getByRole('heading', { name: ideaTitle }).waitFor({ timeout: 15000 })
-await page.getByText('雨夜巷口，纸灯笼在风里轻轻晃动。').waitFor()
+await page.getByText('AI 生视频 Prompt').first().waitFor()
+await page.locator('article').first().locator('textarea').first().waitFor()
 await page.getByText('构图占位').first().waitFor()
 const generatedShotCount = await page.locator('article').count()
 if (generatedShotCount !== 6) throw new Error(`expected 6 generated shots, got ${generatedShotCount}`)
@@ -121,14 +122,21 @@ await page.screenshot({ path: artifactPath('assets_openai_board_ready.png') })
 
 const firstGeneratedShot = page.locator('article').first()
 await firstGeneratedShot.getByRole('button', { name: 'AI 完善本镜' }).click()
-await firstGeneratedShot.getByPlaceholder('例如：把动作拆得更细，并保留原台词').fill('细化 0-Xs 动作')
+await firstGeneratedShot.getByPlaceholder('例如：把动作拆得更细，并保留原台词').fill('细化时间段动作')
 await page.screenshot({ path: artifactPath('shot_ai_refine_bar_0360.png') })
 await firstGeneratedShot.getByRole('button', { name: '执行完善' }).click()
-await firstGeneratedShot.getByText('AI 细化').waitFor({ timeout: 15000 })
+await firstGeneratedShot.getByRole('button', { name: '正在完善…' }).waitFor({ timeout: 5000 }).catch(() => {})
+await firstGeneratedShot.getByRole('button', { name: '执行完善' }).waitFor({ timeout: 15000 })
+if (!(await firstGeneratedShot.locator('textarea').first().inputValue()).includes('AI 细化')) {
+  throw new Error('refine did not update the video prompt beats')
+}
 await firstGeneratedShot.getByRole('button', { name: '撤销上次 AI 完善' }).click()
-await firstGeneratedShot.getByText('雨夜巷口，纸灯笼在风里轻轻晃动。').waitFor()
+await firstGeneratedShot.getByText('时间段节拍').waitFor()
 await firstGeneratedShot.getByRole('button', { name: '执行完善' }).click()
-await firstGeneratedShot.getByText('AI 细化').waitFor({ timeout: 15000 })
+await firstGeneratedShot.getByRole('button', { name: '执行完善' }).waitFor({ timeout: 15000 })
+if (!(await firstGeneratedShot.locator('textarea').first().inputValue()).includes('AI 细化')) {
+  throw new Error('second refine did not update the video prompt beats')
+}
 
 await page.getByRole('button', { name: '生成分镜图' }).first().click()
 await page.getByText('AI 生成').first().waitFor({ timeout: 15000 })
@@ -179,7 +187,9 @@ await page.screenshot({ path: artifactPath('assets_timeline_preview.png') })
 
 await page.reload({ waitUntil: 'networkidle' })
 await page.getByRole('heading', { name: ideaTitle }).waitFor({ timeout: 15000 })
-await page.locator('article').first().getByText('AI 细化').waitFor()
+if (!(await page.locator('article').first().locator('textarea').first().inputValue()).includes('AI 细化')) {
+  throw new Error('reloaded board lost refined video prompt')
+}
 const reloadedPreview = page.locator('article img').first()
 await reloadedPreview.waitFor()
 const reloadedWidth = await reloadedPreview.evaluate((image) => image.naturalWidth)

@@ -1,3 +1,15 @@
+import type { Shot, ShotBeat } from '../../src/types/storyboard'
+import {
+  applyComposedVideoPrompts,
+  composeVideoPromptFromBeats,
+  deriveBeatsFromShot,
+  hasBeatPromptFormat,
+  hasBoilerplateVideoPrompt,
+  rescaleBeats,
+  shouldRecomposeVideoPrompt,
+  syncShotFromBeats,
+} from './shotBeats'
+
 export type PromptLanguage = 'zh' | 'en'
 
 export interface PromptReferenceContext {
@@ -13,6 +25,8 @@ export interface TimedPromptShot {
   scale?: string
   sceneDescription?: string
   subtitle?: string
+  audio?: string
+  beats?: ShotBeat[]
   imagePrompt: string
   videoPrompt: string
   imagePromptEn?: string
@@ -50,7 +64,7 @@ export function hasPreciseDialogue(text: string): boolean {
   const value = text.trim()
   if (!value) return false
   if (NO_DIALOGUE_MARKERS.some((marker) => value.toLowerCase().includes(marker.toLowerCase()))) return true
-  return Boolean(extractQuotedLine(value) && /\d+\s*-\s*\d+s/.test(value) && /(说|says|口型|lip sync)/i.test(value))
+  return Boolean(extractQuotedLine(value) && /(说|says|口型|lip sync|台词)/i.test(value))
 }
 
 export function inferSpeaker(context: PromptReferenceContext = {}, fallback = '角色'): string {
@@ -126,52 +140,31 @@ export function hasReferenceInstruction(text: string): boolean {
 }
 
 export function hasTimedActionScript(text: string, durationSec: number): boolean {
-  const duration = Math.max(1, Math.round(durationSec) || 1)
-  return /(?:^|[;\s])0-\d+s\s*:/.test(text) && new RegExp(`(?:^|[;\\s-])${duration}s\\s*:`).test(text)
+  return hasBeatPromptFormat(text, durationSec)
 }
 
 export function hasDialogueInstruction(text: string): boolean {
-  return hasPreciseDialogue(text) || Boolean(extractQuotedLine(text) && /(说|says|口型|lip sync)/i.test(text))
-}
-
-function segmentBeat(
-  index: number,
-  total: number,
-  cameraMove: string,
-  scene: string,
-  language: PromptLanguage,
-): string {
-  const move = cameraMove || (language === 'en' ? 'static' : '固定')
-  const detail = scene.replace(/（.*?）/g, '').trim() || (language === 'en' ? 'the subject completes the current beat' : '主体完成当前镜头动作')
-  if (language === 'en') {
-    if (index === 0) return `subject enters and establishes the opening action, expression and details become readable, camera ${move}; ${detail}`
-    if (index === total - 1) return `subject completes the closing action, expression or key detail settles, camera ${move} holds the ending frame`
-    return `subject advances the core action, expression and details keep changing, camera continues ${move}`
-  }
-  if (index === 0) return `主体进入画面并建立动作起点，表情与细节开始可读，镜头${move}；${detail}`
-  if (index === total - 1) return `主体完成收束动作，表情或关键细节落定，镜头${move}并停在结束构图`
-  return `主体推进核心动作，表情与细节继续变化，镜头保持${move}`
+  return hasPreciseDialogue(text) || Boolean(extractQuotedLine(text) && /(说|says|口型|lip sync|台词)/i.test(text))
 }
 
 export function buildTimedActionScript(
-  shot: Pick<TimedPromptShot, 'durationSec' | 'cameraMove' | 'sceneDescription' | 'subtitle'>,
+  shot: Pick<TimedPromptShot, 'durationSec' | 'cameraMove' | 'sceneDescription' | 'subtitle' | 'beats' | 'audio' | 'scale'>,
   context: PromptReferenceContext = {},
   language: PromptLanguage = 'zh',
 ): string {
-  const duration = Math.max(1, Math.round(shot.durationSec) || 1)
-  const step = duration <= 3 ? 1 : 2
-  const ranges: Array<{ start: number; end: number }> = []
-  for (let start = 0; start < duration; start += step) {
-    ranges.push({ start, end: Math.min(duration, start + step) })
-  }
-  const dialogue = buildPreciseSubtitle(shot, context, language)
-  return ranges
-    .map((range, index) => {
-      const beat = segmentBeat(index, ranges.length, shot.cameraMove || '', shot.sceneDescription || '', language)
-      const includeDialogue = index === Math.min(1, ranges.length - 1) || ranges.length === 1
-      return `${range.start}-${range.end}s: ${beat}${includeDialogue ? `；${dialogue}` : ''}`
-    })
-    .join('; ')
+  return composeVideoPromptFromBeats(
+    {
+      durationSec: shot.durationSec,
+      scale: (shot.scale as Shot['scale']) || '中景',
+      cameraMove: (shot.cameraMove as Shot['cameraMove']) || '固定',
+      sceneDescription: shot.sceneDescription || '',
+      subtitle: shot.subtitle || '',
+      audio: shot.audio,
+      beats: shot.beats,
+    },
+    context,
+    language,
+  )
 }
 
 export function ensureReferenceInstruction(
@@ -187,17 +180,13 @@ export function ensureReferenceInstruction(
 
 export function ensureTimedActionScript(
   text: string,
-  shot: Pick<TimedPromptShot, 'durationSec' | 'cameraMove' | 'sceneDescription' | 'subtitle'>,
+  shot: Pick<TimedPromptShot, 'durationSec' | 'cameraMove' | 'sceneDescription' | 'subtitle' | 'beats' | 'audio' | 'scale'>,
   context: PromptReferenceContext = {},
   language: PromptLanguage = 'zh',
 ): string {
   const trimmed = text.trim()
-  if (hasTimedActionScript(trimmed, shot.durationSec) && hasDialogueInstruction(trimmed)) return trimmed
-  const script = buildTimedActionScript(shot, context, language)
-  if (hasTimedActionScript(trimmed, shot.durationSec) && !hasDialogueInstruction(trimmed)) {
-    return `${trimmed}; ${buildPreciseSubtitle(shot, context, language)}`
-  }
-  return trimmed ? `${trimmed}; ${script}` : script
+  if (!shouldRecomposeVideoPrompt(trimmed, shot.durationSec) && hasDialogueInstruction(trimmed)) return trimmed
+  return buildTimedActionScript(shot, context, language)
 }
 
 export function enrichImagePrompt(
@@ -210,11 +199,11 @@ export function enrichImagePrompt(
 
 export function enrichVideoPrompt(
   text: string,
-  shot: Pick<TimedPromptShot, 'durationSec' | 'cameraMove' | 'sceneDescription' | 'subtitle'>,
+  shot: Pick<TimedPromptShot, 'durationSec' | 'cameraMove' | 'sceneDescription' | 'subtitle' | 'beats' | 'audio' | 'scale'>,
   context: PromptReferenceContext = {},
   language: PromptLanguage = 'zh',
 ): string {
-  return ensureTimedActionScript(ensureReferenceInstruction(text, context, language), shot, context, language)
+  return ensureTimedActionScript(text, shot, context, language)
 }
 
 function chineseImageSeed(shot: TimedPromptShot): string {
@@ -223,21 +212,10 @@ function chineseImageSeed(shot: TimedPromptShot): string {
   return `分镜画面，${scale}，${scene || '主体清晰可读'}，电影感构图，高细节 --ar 16:9`
 }
 
-function chineseVideoSeed(shot: TimedPromptShot): string {
-  const scene = (shot.sceneDescription || '').replace(/（.*?）/g, '').trim()
-  return `按镜头时长完成动作与运镜，${shot.cameraMove || '固定'}，${scene || '主体动作清楚'}，24fps`
-}
-
 function englishImageSeed(shot: TimedPromptShot): string {
   if (looksPrimarilyEnglish(shot.imagePrompt)) return shot.imagePrompt
   const scene = (shot.sceneDescription || '').replace(/（.*?）/g, '').trim()
   return `storyboard frame, ${shot.scale || 'medium shot'}, ${scene || 'clear subject'}, cinematic lighting, highly detailed --ar 16:9`
-}
-
-function englishVideoSeed(shot: TimedPromptShot): string {
-  if (looksPrimarilyEnglish(shot.videoPrompt)) return shot.videoPrompt
-  const scene = (shot.sceneDescription || '').replace(/（.*?）/g, '').trim()
-  return `cinematic ${shot.cameraMove || 'static'} shot, ${scene || 'clear subject action'}, 24fps`
 }
 
 export function resolvePromptPair(shot: TimedPromptShot): {
@@ -249,23 +227,56 @@ export function resolvePromptPair(shot: TimedPromptShot): {
   const imagePrimary = shot.imagePrompt || ''
   const videoPrimary = shot.videoPrompt || ''
   const imageEn = shot.imagePromptEn?.trim() || (looksPrimarilyEnglish(imagePrimary) ? imagePrimary : englishImageSeed(shot))
-  const videoEn = shot.videoPromptEn?.trim() || (looksPrimarilyEnglish(videoPrimary) ? videoPrimary : englishVideoSeed(shot))
+  const videoEn = shot.videoPromptEn?.trim() || videoPrimary
   const imageZh = looksPrimarilyEnglish(imagePrimary) || !imagePrimary.trim() ? chineseImageSeed(shot) : imagePrimary
-  const videoZh = looksPrimarilyEnglish(videoPrimary) || !videoPrimary.trim() ? chineseVideoSeed(shot) : videoPrimary
+  const videoZh = looksPrimarilyEnglish(videoPrimary) || !videoPrimary.trim() ? '' : videoPrimary
   return { imagePrompt: imageZh, videoPrompt: videoZh, imagePromptEn: imageEn, videoPromptEn: videoEn }
+}
+
+function fillBeatDialogue(beats: ShotBeat[], subtitle: string): ShotBeat[] {
+  if (beats.some((beat) => beat.dialogue?.trim())) return beats
+  if (!subtitle.trim()) return beats
+  const index = Math.min(1, beats.length - 1)
+  return beats.map((beat, beatIndex) => (beatIndex === index ? { ...beat, dialogue: subtitle } : beat))
 }
 
 export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: PromptReferenceContext = {}): T {
   const pair = resolvePromptPair(shot)
   const subtitle = ensurePreciseSubtitle({ ...shot, subtitle: shot.subtitle }, context)
-  const timedShot = { ...shot, subtitle }
+  const durationSec = Math.max(1, Math.round(shot.durationSec) || 1)
+  let beats = deriveBeatsFromShot({
+    scale: (shot.scale as Shot['scale']) || '中景',
+    cameraMove: (shot.cameraMove as Shot['cameraMove']) || '固定',
+    durationSec,
+    sceneDescription: shot.sceneDescription || '',
+    subtitle,
+    beats: shot.beats,
+  })
+  beats = fillBeatDialogue(rescaleBeats(beats, durationSec), subtitle)
+  const synced = syncShotFromBeats({
+    ...(shot as unknown as Shot),
+    durationSec,
+    subtitle,
+    beats,
+    imagePrompt: pair.imagePrompt,
+    videoPrompt: pair.videoPrompt,
+    imagePromptEn: pair.imagePromptEn,
+    videoPromptEn: pair.videoPromptEn,
+  })
+  const recomposeZh = shouldRecomposeVideoPrompt(pair.videoPrompt, durationSec)
+  const recomposeEn = shouldRecomposeVideoPrompt(pair.videoPromptEn || '', durationSec)
+  const composed = applyComposedVideoPrompts(synced, context)
   return {
     ...shot,
+    ...synced,
     subtitle,
+    beats: composed.beats,
+    scale: composed.scale,
+    cameraMove: composed.cameraMove,
     imagePrompt: enrichImagePrompt(pair.imagePrompt, context, 'zh'),
-    videoPrompt: enrichVideoPrompt(pair.videoPrompt, timedShot, context, 'zh'),
+    videoPrompt: recomposeZh ? composed.videoPrompt : pair.videoPrompt,
     imagePromptEn: enrichImagePrompt(pair.imagePromptEn, context, 'en'),
-    videoPromptEn: enrichVideoPrompt(pair.videoPromptEn, timedShot, context, 'en'),
+    videoPromptEn: recomposeEn ? composed.videoPromptEn : pair.videoPromptEn,
   }
 }
 
@@ -305,8 +316,26 @@ export function composeExportPrompt(
   language: PromptLanguage = 'zh',
 ): string {
   const source = getDisplayedPrompt(shot, kind, language)
-  const enriched = kind === 'image' ? enrichImagePrompt(source, context, language) : enrichVideoPrompt(source, shot, context, language)
-  return ensureNamedReferenceInstruction(enriched, context, language)
+  if (kind === 'image') {
+    return ensureNamedReferenceInstruction(enrichImagePrompt(source, context, language), context, language)
+  }
+  const prompt =
+    shouldRecomposeVideoPrompt(source, shot.durationSec) || hasBoilerplateVideoPrompt(source)
+      ? composeVideoPromptFromBeats(
+          {
+            durationSec: shot.durationSec,
+            scale: (shot.scale as Shot['scale']) || '中景',
+            cameraMove: (shot.cameraMove as Shot['cameraMove']) || '固定',
+            sceneDescription: shot.sceneDescription || '',
+            subtitle: shot.subtitle || '',
+            audio: shot.audio,
+            beats: shot.beats,
+          },
+          context,
+          language,
+        )
+      : source
+  return ensureNamedReferenceInstruction(prompt, context, language)
 }
 
 export function applyDisplayedPrompt<T extends TimedPromptShot>(

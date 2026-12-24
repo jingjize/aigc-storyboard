@@ -8,6 +8,16 @@ export type CameraMove = '固定' | '推镜' | '拉镜' | '摇镜' | '移镜' | 
 
 export type ShotImageSource = 'upload' | 'paste' | 'mock-gen' | 'ai-gen'
 
+export interface ShotBeat {
+  id: string
+  startSec: number
+  endSec: number
+  shotType: string
+  cameraMove: string
+  action: string
+  dialogue?: string
+}
+
 export interface Shot {
   id: string
   order: number
@@ -21,6 +31,7 @@ export interface Shot {
   videoPromptEn?: string
   subtitle: string
   audio?: string
+  beats?: ShotBeat[]
   imageUrl?: string
   imageSource?: ShotImageSource
   imageLabel?: string

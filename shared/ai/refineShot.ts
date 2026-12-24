@@ -2,6 +2,7 @@ import type { CameraMove, Shot, ShotScale } from '../../src/types/storyboard'
 import { enrichShotPrompts, type PromptReferenceContext } from './promptCanon'
 import { extractJsonText, StoryboardParseError } from './parseStoryboard'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
+import { deriveBeatsFromShot, normalizeBeats } from './shotBeats'
 
 export interface RefineShotContext {
   title: string
@@ -64,10 +65,13 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
       role: 'system',
       content: [
         '你是分镜导演，负责按用户指令完善单个镜头。只输出 JSON，不要解释。',
-        'JSON 必须包含：shotType, cameraMove, durationSec, visual, dialogue, audio, imagePrompt, imagePromptEn, videoPrompt, videoPromptEn。',
+        'JSON 必须包含：shotType, cameraMove, durationSec, visual, dialogue, audio, beats, imagePrompt, imagePromptEn, videoPrompt, videoPromptEn。',
         `shotType 只能是：${SHOT_SCALES.join('、')}。cameraMove 只能是：${CAMERA_MOVES.join('、')}。`,
+        'beats 为时间段数组，每段含 startSec, endSec, shotType, cameraMove, action, dialogue。6-8 秒镜头拆成 2-3 段不同景别/运镜。',
         'imagePrompt / videoPrompt 用简体中文，imagePromptEn / videoPromptEn 用专业英文。',
-        '必须保留人物/画风参考、0-Xs 时间段动作，以及精确台词：谁说话 + 带引号原话 + 时间段与口型提示。无台词则写无台词，仅环境音。',
+        'videoPrompt 按 beats 换行：第 1 行参考约束，随后每段一行 0-3s｜全景｜推镜：动作（台词：……），尾行音效。',
+        '必须保留人物/画风参考，以及精确台词：谁说话 + 带引号原话 + 口型提示。无台词则写无台词，仅环境音。',
+        '禁止空洞套话，例如“主体进入画面并建立动作起点”“主体推进核心动作”“主体完成收束动作”。',
         '保持与前后镜头连贯，不要改成另一个故事。',
       ].join('\n'),
     },
@@ -88,6 +92,7 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
           sceneDescription: input.shot.sceneDescription,
           subtitle: input.shot.subtitle,
           audio: input.shot.audio ?? '',
+          beats: input.shot.beats ?? [],
           imagePrompt: input.shot.imagePrompt,
           videoPrompt: input.shot.videoPrompt,
           imagePromptEn: input.shot.imagePromptEn ?? '',
@@ -101,7 +106,7 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
 
 export function applyLocalShotRefine(input: RefineShotInput): Shot {
   const instruction = input.instruction.trim()
-  const next: Shot = { ...input.shot }
+  const next: Shot = { ...input.shot, beats: deriveBeatsFromShot(input.shot) }
   if (/运镜|电影/.test(instruction) && next.cameraMove === '固定') next.cameraMove = '推镜'
   if (/运镜|电影/.test(instruction) && next.cameraMove === '推镜') next.cameraMove = '跟镜'
   if (/细化|动作|0-/.test(instruction)) {
@@ -112,11 +117,20 @@ export function applyLocalShotRefine(input: RefineShotInput): Shot {
   }
   if (/参考/.test(instruction)) {
     next.imagePrompt = `${next.imagePrompt}。按修改指令强化参考图一致性`
-    next.videoPrompt = `${next.videoPrompt}; 按修改指令强化参考图一致性`
   }
   if (instruction && !/细化|动作|运镜|台词|参考/.test(instruction)) {
     next.sceneDescription = `${next.sceneDescription}（按指令调整：${instruction}）`
   }
+  next.beats = (next.beats ?? []).map((beat, index) => ({
+    ...beat,
+    cameraMove: index === 0 ? next.cameraMove : /运镜|电影/.test(instruction) && index === 1 ? '跟拍' : beat.cameraMove,
+    action: /细化|动作|0-/.test(instruction) ? `${beat.action.replace(/（AI 细化）$/, '')}（AI 细化）` : beat.action,
+    dialogue: beat.dialogue && /台词|对白|润色/.test(instruction) && !beat.dialogue.includes('无台词')
+      ? next.subtitle
+      : beat.dialogue,
+  }))
+  next.videoPrompt = ''
+  next.videoPromptEn = ''
   return enrichShotPrompts(next, {
     visualStyle: input.idea.visualStyle,
     characterLabels: input.idea.characterLabels,
@@ -135,18 +149,21 @@ export function parseRefinedShot(raw: string, current: Shot, context: RefineShot
   const root = asRecord(parsed)
   const record = asRecord(root?.shot) ?? root
   if (!record) throw new StoryboardParseError('单镜头完善结果缺少镜头对象。')
+  const durationSec = Math.max(1, Math.round(pickNumber(record, ['durationSec', 'duration', '时长']) ?? current.durationSec))
+  const parsedBeats = normalizeBeats(record.beats, durationSec)
   const next: Shot = {
     ...current,
     scale: normalizeScale(pickString(record, ['shotType', 'scale', 'shotScale', '景别']), current.scale),
     cameraMove: normalizeMove(pickString(record, ['cameraMove', 'camera', '运镜']), current.cameraMove),
-    durationSec: Math.max(1, Math.round(pickNumber(record, ['durationSec', 'duration', '时长']) ?? current.durationSec)),
+    durationSec,
     sceneDescription: pickString(record, ['visual', 'sceneDescription', '画面', '画面描述']) || current.sceneDescription,
     subtitle: pickString(record, ['dialogue', 'subtitle', '台词', '旁白']) || current.subtitle,
     audio: pickString(record, ['audio', 'bgm', '音效']) || current.audio,
     imagePrompt: pickString(record, ['imagePrompt', 'imagePromptZh', '生图 Prompt']) || current.imagePrompt,
-    videoPrompt: pickString(record, ['videoPrompt', 'videoPromptZh', '生视频 Prompt']) || current.videoPrompt,
+    videoPrompt: parsedBeats.length ? '' : pickString(record, ['videoPrompt', 'videoPromptZh', '生视频 Prompt']) || current.videoPrompt,
     imagePromptEn: pickString(record, ['imagePromptEn', 'englishImagePrompt']) || current.imagePromptEn,
-    videoPromptEn: pickString(record, ['videoPromptEn', 'englishVideoPrompt']) || current.videoPromptEn,
+    videoPromptEn: parsedBeats.length ? '' : pickString(record, ['videoPromptEn', 'englishVideoPrompt']) || current.videoPromptEn,
+    beats: parsedBeats.length ? parsedBeats : current.beats,
     imageUrl: current.imageUrl,
     imageSource: current.imageSource,
     imageLabel: current.imageLabel,

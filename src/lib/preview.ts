@@ -1,4 +1,5 @@
 import type { Shot, ShotImageSource } from '../types/storyboard'
+import { normalizeBeats } from '../../shared/ai/shotBeats'
 
 export function hasPreviewImage(shot: Shot): boolean {
   return Boolean(shot.imageUrl)
@@ -43,6 +44,7 @@ export function normalizeShot(shot: Shot): Shot {
     imagePromptEn: typeof shot.imagePromptEn === 'string' && shot.imagePromptEn.trim() ? shot.imagePromptEn : undefined,
     videoPromptEn: typeof shot.videoPromptEn === 'string' && shot.videoPromptEn.trim() ? shot.videoPromptEn : undefined,
     audio: typeof shot.audio === 'string' && shot.audio.trim() ? shot.audio : undefined,
+    beats: normalizeBeats(shot.beats, shot.durationSec).length ? normalizeBeats(shot.beats, shot.durationSec) : undefined,
     imageUrl,
     imageSource: imageUrl ? imageSource : undefined,
     imageLabel: imageUrl && typeof shot.imageLabel === 'string' ? shot.imageLabel : undefined,

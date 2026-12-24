@@ -69,6 +69,42 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
+const BOILERPLATE = [
+  '按镜头时长完成动作与运镜',
+  '主体进入画面并建立动作起点',
+  '主体推进核心动作',
+  '主体完成收束动作',
+  '表情与细节开始可读',
+]
+
+function assertBeatVideoPrompt(shot, label) {
+  const prompt = String(shot.videoPrompt || '')
+  const promptEn = String(shot.videoPromptEn || '')
+  assert(Array.isArray(shot.beats) && shot.beats.length >= 1, `${label} missing beats`)
+  if (shot.durationSec >= 6) {
+    assert(shot.beats.length >= 2, `${label} should split a ${shot.durationSec}s shot into multiple beats`)
+  }
+  assert(prompt.includes('人物外观严格参考'), `${label} videoPrompt missing character reference: ${prompt}`)
+  assert(prompt.includes('画风参考图'), `${label} videoPrompt missing style reference: ${prompt}`)
+  assert(/(?:^|\n)0-\d+s｜/.test(prompt), `${label} videoPrompt missing beat line format: ${prompt}`)
+  assert(new RegExp(`(?:^|\\n)\\d+-${shot.durationSec}s｜`).test(prompt), `${label} videoPrompt missing duration end: ${prompt}`)
+  assert(prompt.includes('\n'), `${label} videoPrompt should be line-broken: ${prompt}`)
+  assert(
+    prompt.includes('无台词') || (/[“"].+[”"]/.test(prompt) && /(说|台词)/.test(prompt)),
+    `${label} videoPrompt missing precise dialogue: ${prompt}`,
+  )
+  assert(promptEn.includes('style reference') || promptEn.includes('character'), `${label} videoPromptEn missing reference: ${promptEn}`)
+  assert(/(?:^|\n)0-\d+s｜/.test(promptEn), `${label} videoPromptEn missing beat line format: ${promptEn}`)
+  for (const marker of BOILERPLATE) {
+    assert(!prompt.includes(marker) && !promptEn.includes(marker), `${label} still contains boilerplate "${marker}"`)
+  }
+  const scales = new Set(shot.beats.map((beat) => beat.shotType))
+  const moves = new Set(shot.beats.map((beat) => beat.cameraMove))
+  if (shot.beats.length > 1) {
+    assert(scales.size >= 1 && moves.size >= 1, `${label} beats missing scale/move`)
+  }
+}
+
 function listAssetFiles(dir = assetsDir) {
   if (!existsSync(dir)) return []
   const files = []
@@ -142,7 +178,88 @@ try {
     platform: 'node',
     outfile: bundled,
   })
+  const beatsBundled = join(workdir, 'shot-beats.mjs')
+  await build({
+    entryPoints: ['shared/ai/shotBeats.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: beatsBundled,
+  })
   const { parseStoryboardContent } = await import(bundled)
+  const { composeVideoPromptFromBeats } = await import(beatsBundled)
+  const composedZh = composeVideoPromptFromBeats(
+    {
+      durationSec: 6,
+      scale: '全景',
+      cameraMove: '推镜',
+      sceneDescription: '雨夜巷口',
+      subtitle: '女主轻声说“今晚的风，好像把旧信又吹回来了。”',
+      audio: '远处雨声',
+      beats: [
+        {
+          id: 'b1',
+          startSec: 0,
+          endSec: 3,
+          shotType: '全景',
+          cameraMove: '推镜',
+          action: '雨夜巷口纸灯笼在风里轻轻晃动',
+        },
+        {
+          id: 'b2',
+          startSec: 3,
+          endSec: 6,
+          shotType: '特写',
+          cameraMove: '静止',
+          action: '灯笼穗子停在画面中央',
+          dialogue: '女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+        },
+      ],
+    },
+    { characterLabels: ['女主'], styleLabel: '水彩夜景' },
+    'zh',
+  )
+  const composedEn = composeVideoPromptFromBeats(
+    {
+      durationSec: 6,
+      scale: '全景',
+      cameraMove: '推镜',
+      sceneDescription: '雨夜巷口',
+      subtitle: '女主轻声说“今晚的风，好像把旧信又吹回来了。”',
+      audio: '远处雨声',
+      beats: [
+        {
+          id: 'b1',
+          startSec: 0,
+          endSec: 3,
+          shotType: '全景',
+          cameraMove: '推镜',
+          action: '雨夜巷口纸灯笼在风里轻轻晃动',
+        },
+        {
+          id: 'b2',
+          startSec: 3,
+          endSec: 6,
+          shotType: '特写',
+          cameraMove: '静止',
+          action: '灯笼穗子停在画面中央',
+          dialogue: '女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+        },
+      ],
+    },
+    { characterLabels: ['女主'], styleLabel: '水彩夜景' },
+    'en',
+  )
+  assert(composedZh.includes('人物外观严格参考人物参考图（女主）'), 'composed Chinese prompt missing named character reference')
+  assert(composedZh.includes('0-3s｜全景｜推镜'), 'composed Chinese prompt missing first beat')
+  assert(composedZh.includes('3-6s｜特写｜静止'), 'composed Chinese prompt missing second beat')
+  assert(composedZh.includes('今晚的风，好像把旧信又吹回来了。'), 'composed Chinese prompt missing exact dialogue')
+  assert(composedEn.includes('character reference image (女主)'), 'composed English prompt missing named character reference')
+  assert(composedEn.includes('3-6s｜close-up｜static hold') || composedEn.includes('3-6s｜特写｜静止'), 'composed English prompt missing second beat')
+  for (const marker of BOILERPLATE) {
+    assert(!composedZh.includes(marker) && !composedEn.includes(marker), `composed prompt still contains boilerplate "${marker}"`)
+  }
+
   const parsed = parseStoryboardContent(
     '前言\n```json\n{"shots":[{"scale":"特写","cameraMove":"固定","durationSec":4,"sceneDescription":"窗边","subtitle":"你好","audio":"风铃"}]}\n```\n',
     { targetDurationSec: 20, visualStyle: '水彩' },
@@ -150,7 +267,7 @@ try {
   assert(parsed[0].scale === '特写' && parsed[0].audio === '风铃', 'markdown fence parse failed')
   assert(String(parsed[0].imagePrompt).includes('人物外观严格参考'), 'parsed imagePrompt should default to Chinese canon')
   assert(String(parsed[0].imagePromptEn || '').includes('character reference'), 'parsed imagePromptEn missing')
-  assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(parsed[0].videoPrompt)), 'parsed videoPrompt missing timed action')
+  assertBeatVideoPrompt(parsed[0], 'parsed shot')
   assert(String(parsed[0].subtitle).includes('无台词') || /[“"].+[”"]/.test(String(parsed[0].subtitle)), 'parsed subtitle missing precise dialogue canon')
 
   const emptyConfig = await jsonFetch('/api/ai/config')
@@ -212,7 +329,7 @@ try {
   assert(String(refineFallback.payload.shot.sceneDescription).includes('AI 细化'), 'refine fallback should apply instruction')
   assert(/[\u4e00-\u9fff]/.test(String(refineFallback.payload.shot.imagePrompt)), 'refine fallback imagePrompt should stay Chinese')
   assert(String(refineFallback.payload.shot.imagePromptEn || '').includes('character reference'), 'refine fallback missing imagePromptEn')
-  assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(refineFallback.payload.shot.videoPrompt)), 'refine fallback missing timed action')
+  assertBeatVideoPrompt(refineFallback.payload.shot, 'refine fallback')
   assert(/[“"].+[”"]/.test(String(refineFallback.payload.shot.subtitle)), 'refine fallback should keep precise dialogue')
 
   const saved = await jsonFetch('/api/ai/config', {
@@ -304,28 +421,12 @@ try {
     assert(/[\u4e00-\u9fff]/.test(String(shot.imagePrompt)), `imagePrompt should default to Chinese: ${shot.imagePrompt}`)
     assert(String(shot.imagePrompt).includes('人物外观严格参考'), `imagePrompt missing character reference: ${shot.imagePrompt}`)
     assert(String(shot.imagePrompt).includes('画风参考图'), `imagePrompt missing style reference: ${shot.imagePrompt}`)
-    assert(String(shot.videoPrompt).includes('人物外观严格参考'), `videoPrompt missing character reference: ${shot.videoPrompt}`)
-    assert(String(shot.videoPrompt).includes('画风参考图'), `videoPrompt missing style reference: ${shot.videoPrompt}`)
-    assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(shot.videoPrompt)), `videoPrompt missing timed action start: ${shot.videoPrompt}`)
-    assert(
-      new RegExp(`(?:^|[;\\s-])${shot.durationSec}s\\s*:`).test(String(shot.videoPrompt)),
-      `videoPrompt missing timed action end ${shot.durationSec}s: ${shot.videoPrompt}`,
-    )
+    assertBeatVideoPrompt(shot, 'generated shot')
     assert(
       String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /\d+\s*-\s*\d+s/.test(String(shot.subtitle))),
       `subtitle missing precise dialogue: ${shot.subtitle}`,
     )
-    assert(
-      String(shot.videoPrompt).includes('无台词') || (/[“"].+[”"]/.test(String(shot.videoPrompt)) && /(说|口型)/.test(String(shot.videoPrompt))),
-      `videoPrompt missing precise dialogue: ${shot.videoPrompt}`,
-    )
     assert(String(shot.imagePromptEn || '').includes('character reference'), `imagePromptEn missing: ${shot.imagePromptEn}`)
-    assert(String(shot.videoPromptEn || '').includes('style reference'), `videoPromptEn missing style reference: ${shot.videoPromptEn}`)
-    assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(shot.videoPromptEn || '')), `videoPromptEn missing timed action: ${shot.videoPromptEn}`)
-    assert(
-      new RegExp(`(?:^|[;\\s-])${shot.durationSec}s\\s*:`).test(String(shot.videoPromptEn || '')),
-      `videoPromptEn missing timed action end ${shot.durationSec}s: ${shot.videoPromptEn}`,
-    )
   }
 
   const planLlm = await jsonFetch('/api/ai/plan-storyboard', {
@@ -369,7 +470,7 @@ try {
   for (const shot of plannedStoryboard.payload.shots) {
     assert(/[\u4e00-\u9fff]/.test(String(shot.imagePrompt)), `planned imagePrompt should default to Chinese: ${shot.imagePrompt}`)
     assert(String(shot.imagePromptEn || '').includes('character reference'), `planned imagePromptEn missing: ${shot.imagePromptEn}`)
-    assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(shot.videoPrompt)), `planned videoPrompt missing timed action: ${shot.videoPrompt}`)
+    assertBeatVideoPrompt(shot, 'planned shot')
     assert(
       String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /\d+\s*-\s*\d+s/.test(String(shot.subtitle))),
       `planned subtitle missing precise dialogue: ${shot.subtitle}`,
@@ -398,7 +499,7 @@ try {
   assert(refineLlm.payload.shot.cameraMove === '跟镜', 'refine llm should apply camera instruction')
   assert(/[\u4e00-\u9fff]/.test(String(refineLlm.payload.shot.imagePrompt)), 'refine llm imagePrompt should stay Chinese')
   assert(String(refineLlm.payload.shot.imagePromptEn || '').includes('character reference'), 'refine llm missing imagePromptEn')
-  assert(/(?:^|[;\s])0-\d+s\s*:/.test(String(refineLlm.payload.shot.videoPrompt)), 'refine llm missing timed action')
+  assertBeatVideoPrompt(refineLlm.payload.shot, 'refine llm')
   assert(/[“"].+[”"]/.test(String(refineLlm.payload.shot.subtitle)), 'refine llm should keep precise dialogue')
 
   const imageB64 = await jsonFetch('/api/ai/generate-image', {

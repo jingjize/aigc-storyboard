@@ -175,6 +175,7 @@ function asShot(value: unknown): Shot | null {
     videoPromptEn: typeof record.videoPromptEn === 'string' ? record.videoPromptEn : undefined,
     subtitle: typeof record.subtitle === 'string' ? record.subtitle : '',
     audio: typeof record.audio === 'string' ? record.audio : undefined,
+    beats: Array.isArray(record.beats) ? record.beats : undefined,
     imageUrl: typeof record.imageUrl === 'string' ? record.imageUrl : undefined,
     imageSource: record.imageSource,
     imageLabel: typeof record.imageLabel === 'string' ? record.imageLabel : undefined,

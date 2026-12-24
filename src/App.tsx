@@ -383,6 +383,10 @@ export default function App() {
                   attachReferenceImages={shouldAttachReferenceImages(selected)}
                   referenceImages={collectIdeaReferenceImages(selected)}
                   promptLang={promptLang}
+                  onPromptLangChange={(language) => {
+                    setPromptLang(language)
+                    localStorage.setItem(PROMPT_LANG_KEY, language)
+                  }}
                   prevShotSummary={summarizeShot(sortedShots[index - 1])}
                   nextShotSummary={summarizeShot(sortedShots[index + 1])}
                   onChange={(next) => updateShot(shot.id, next)}

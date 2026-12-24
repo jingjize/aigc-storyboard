@@ -142,15 +142,15 @@ export function loadIdeas(): Idea[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) {
-      return structuredClone(MOCK_IDEAS)
+      return normalizeIdeas(structuredClone(MOCK_IDEAS))
     }
     const parsed = JSON.parse(raw) as Idea[]
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      return structuredClone(MOCK_IDEAS)
+      return normalizeIdeas(structuredClone(MOCK_IDEAS))
     }
     return normalizeIdeas(parsed)
   } catch {
-    return structuredClone(MOCK_IDEAS)
+    return normalizeIdeas(structuredClone(MOCK_IDEAS))
   }
 }
 

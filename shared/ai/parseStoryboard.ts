@@ -3,6 +3,7 @@ import { applyTemplateKeywords } from './templateKeywords'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 import { enrichShotPrompts, type PromptReferenceContext } from './promptCanon'
 import { fallbackMove, fallbackScale } from './storyboardPrompt'
+import { normalizeBeats } from './shotBeats'
 
 export class StoryboardParseError extends Error {
   constructor(message: string) {
@@ -147,31 +148,26 @@ export function parseStoryboardContent(
     let imagePrompt =
       pickString(record, ['imagePromptZh', 'imagePrompt', 'image_prompt', '生图 Prompt', '生图Prompt', 'prompt']) ||
       `分镜画面，${options.visualStyle}，电影感构图 --ar 16:9`
-    let videoPrompt =
-      pickString(record, ['videoPromptZh', 'videoPrompt', 'video_prompt', '生视频 Prompt', '生视频Prompt']) ||
-      '按镜头时长完成动作与运镜，24fps'
+    let videoPrompt = pickString(record, ['videoPromptZh', 'videoPrompt', 'video_prompt', '生视频 Prompt', '生视频Prompt'])
     let imagePromptEn = pickString(record, ['imagePromptEn', 'image_prompt_en', 'englishImagePrompt'])
     let videoPromptEn = pickString(record, ['videoPromptEn', 'video_prompt_en', 'englishVideoPrompt'])
+    const durationSec = Math.max(1, Math.round(duration ?? plannedDurations?.[index] ?? fallbackDurations[index] ?? 5))
+    const beats = normalizeBeats(record.beats ?? record.时间段 ?? record.节拍, durationSec)
 
-    if (options.template) {
-      imagePrompt = applyTemplateKeywords(imagePrompt, options.template.imagePromptKeywords)
-      videoPrompt = applyTemplateKeywords(videoPrompt, options.template.videoPromptKeywords)
-      if (imagePromptEn) imagePromptEn = applyTemplateKeywords(imagePromptEn, options.template.imagePromptKeywords)
-      if (videoPromptEn) videoPromptEn = applyTemplateKeywords(videoPromptEn, options.template.videoPromptKeywords)
-    } else if (!imagePrompt.includes('--ar 16:9')) {
+    if (!imagePrompt.includes('--ar 16:9')) {
       imagePrompt = `${imagePrompt} --ar 16:9`
     }
     if (imagePromptEn && !imagePromptEn.includes('--ar 16:9')) {
       imagePromptEn = `${imagePromptEn} --ar 16:9`
     }
 
-    return enrichShotPrompts(
+    const enriched = enrichShotPrompts(
       {
         id: uid(),
         order: index,
         scale: normalizeScale(pickString(record, ['scale', 'shotScale', '景别']), index, options.template),
         cameraMove: normalizeMove(pickString(record, ['cameraMove', 'camera', '运镜']), index, options.template),
-        durationSec: Math.max(1, Math.round(duration ?? plannedDurations?.[index] ?? fallbackDurations[index] ?? 5)),
+        durationSec,
         sceneDescription,
         imagePrompt,
         videoPrompt,
@@ -179,24 +175,49 @@ export function parseStoryboardContent(
         videoPromptEn: videoPromptEn || undefined,
         subtitle,
         audio: audio || undefined,
+        beats: beats.length ? beats : undefined,
       },
       {
         visualStyle: options.visualStyle,
         ...options.references,
       },
     )
+    if (!options.template) return enriched
+    return {
+      ...enriched,
+      imagePrompt: applyTemplateKeywords(enriched.imagePrompt, options.template.imagePromptKeywords),
+      videoPrompt: applyTemplateKeywords(enriched.videoPrompt, options.template.videoPromptKeywords),
+      imagePromptEn: enriched.imagePromptEn
+        ? applyTemplateKeywords(enriched.imagePromptEn, options.template.imagePromptKeywords)
+        : enriched.imagePromptEn,
+      videoPromptEn: enriched.videoPromptEn
+        ? applyTemplateKeywords(enriched.videoPromptEn, options.template.videoPromptKeywords)
+        : enriched.videoPromptEn,
+    }
   })
 
   const total = shots.reduce((sum, shot) => sum + shot.durationSec, 0)
   if (total === options.targetDurationSec) return shots
   const redistributed = distributeDurations(options.targetDurationSec, shots.length)
-  return shots.map((shot, index) =>
-    enrichShotPrompts(
-      { ...shot, durationSec: redistributed[index] },
+  return shots.map((shot, index) => {
+    const enriched = enrichShotPrompts(
+      { ...shot, durationSec: redistributed[index], videoPrompt: '', videoPromptEn: '' },
       {
         visualStyle: options.visualStyle,
         ...options.references,
       },
-    ),
-  )
+    )
+    if (!options.template) return enriched
+    return {
+      ...enriched,
+      imagePrompt: applyTemplateKeywords(enriched.imagePrompt, options.template.imagePromptKeywords),
+      videoPrompt: applyTemplateKeywords(enriched.videoPrompt, options.template.videoPromptKeywords),
+      imagePromptEn: enriched.imagePromptEn
+        ? applyTemplateKeywords(enriched.imagePromptEn, options.template.imagePromptKeywords)
+        : enriched.imagePromptEn,
+      videoPromptEn: enriched.videoPromptEn
+        ? applyTemplateKeywords(enriched.videoPromptEn, options.template.videoPromptKeywords)
+        : enriched.videoPromptEn,
+    }
+  })
 }

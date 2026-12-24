@@ -92,9 +92,6 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
     const imagePrompt = styleTemplate
       ? applyTemplateKeywords(template.image, styleTemplate.imagePromptKeywords)
       : template.image
-    const videoPrompt = styleTemplate
-      ? applyTemplateKeywords(template.video, styleTemplate.videoPromptKeywords)
-      : template.video
     const sceneDescription = planShot?.visual
       ? `${planShot.stage}：${planShot.visual}`
       : concept
@@ -105,20 +102,89 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
         ? '0-3s: 无台词，仅环境音'
         : planShot.dialogueIntent
       : template.sub
-    return enrichShotPrompts(
+    const durationSec = durations[i]
+    const scale = recommended?.scale ?? scales[i % scales.length]
+    const cameraMove = recommended?.cameraMove ?? moves[i % moves.length]
+    const scene = sceneDescription.replace(/（.*?）/g, '').trim()
+    const beats =
+      durationSec >= 6
+        ? [
+            {
+              id: `${uid()}-b1`,
+              startSec: 0,
+              endSec: Math.max(1, Math.round(durationSec / 3)),
+              shotType: scale,
+              cameraMove,
+              action: `${scene}，先交代空间与人物位置。`,
+              dialogue: /无台词/.test(subtitle) ? '无台词，仅环境音' : undefined,
+            },
+            {
+              id: `${uid()}-b2`,
+              startSec: Math.max(1, Math.round(durationSec / 3)),
+              endSec: Math.max(2, Math.round((durationSec * 2) / 3)),
+              shotType: scale === '特写' ? '近景' : '特写',
+              cameraMove: cameraMove === '固定' ? '推镜' : '跟拍',
+              action: `${scene}，动作推进到表情或关键道具。`,
+              dialogue: /无台词/.test(subtitle) ? undefined : subtitle,
+            },
+            {
+              id: `${uid()}-b3`,
+              startSec: Math.max(2, Math.round((durationSec * 2) / 3)),
+              endSec: durationSec,
+              shotType: '中景',
+              cameraMove: '固定',
+              action: `${scene}，动作落到可剪辑的结束构图。`,
+            },
+          ]
+        : [
+            {
+              id: `${uid()}-b1`,
+              startSec: 0,
+              endSec: Math.max(1, Math.floor(durationSec / 2)),
+              shotType: scale,
+              cameraMove,
+              action: `${scene}，先交代空间与人物位置。`,
+              dialogue: /无台词/.test(subtitle) ? '无台词，仅环境音' : subtitle,
+            },
+            {
+              id: `${uid()}-b2`,
+              startSec: Math.max(1, Math.floor(durationSec / 2)),
+              endSec: durationSec,
+              shotType: scale === '特写' ? '近景' : '特写',
+              cameraMove: '固定',
+              action: `${scene}，动作落到可剪辑的结束构图。`,
+            },
+          ]
+    const enriched = enrichShotPrompts(
       {
         id: uid(),
         order: i,
-        scale: recommended?.scale ?? scales[i % scales.length],
-        cameraMove: recommended?.cameraMove ?? moves[i % moves.length],
-        durationSec: durations[i],
+        scale,
+        cameraMove,
+        durationSec,
         sceneDescription,
         imagePrompt,
-        videoPrompt,
+        videoPrompt: '',
+        imagePromptEn: '',
+        videoPromptEn: '',
         subtitle,
+        audio: i % 2 === 0 ? '环境底噪与轻配乐' : '脚步与空间混响',
+        beats,
       },
       { visualStyle: form.visualStyle },
     )
+    if (!styleTemplate) return enriched
+    return {
+      ...enriched,
+      imagePrompt: applyTemplateKeywords(enriched.imagePrompt, styleTemplate.imagePromptKeywords),
+      videoPrompt: applyTemplateKeywords(enriched.videoPrompt, styleTemplate.videoPromptKeywords),
+      imagePromptEn: enriched.imagePromptEn
+        ? applyTemplateKeywords(enriched.imagePromptEn, styleTemplate.imagePromptKeywords)
+        : enriched.imagePromptEn,
+      videoPromptEn: enriched.videoPromptEn
+        ? applyTemplateKeywords(enriched.videoPromptEn, styleTemplate.videoPromptKeywords)
+        : enriched.videoPromptEn,
+    }
   })
 }
 
@@ -170,8 +236,7 @@ export function createBlankShot(
 ): Shot {
   const recommended = styleTemplate?.recommendedShots[order % (styleTemplate.recommendedShots.length || 1)]
   const imagePrompt = '新镜头，电影感，主体清晰，戏剧光 --ar 16:9'
-  const videoPrompt = '固定镜头，轻微环境动态，24fps'
-  return enrichShotPrompts(
+  const enriched = enrichShotPrompts(
     {
       id: uid(),
       order,
@@ -179,10 +244,31 @@ export function createBlankShot(
       cameraMove: recommended?.cameraMove ?? '固定',
       durationSec: 5,
       sceneDescription: '新镜头画面描述…',
-      imagePrompt: styleTemplate ? applyTemplateKeywords(imagePrompt, styleTemplate.imagePromptKeywords) : imagePrompt,
-      videoPrompt: styleTemplate ? applyTemplateKeywords(videoPrompt, styleTemplate.videoPromptKeywords) : videoPrompt,
+      imagePrompt,
+      videoPrompt: '',
+      imagePromptEn: '',
+      videoPromptEn: '',
       subtitle: '0-5s: 无台词，仅环境音',
       audio: '',
+      beats: [
+        {
+          id: `${uid()}-b1`,
+          startSec: 0,
+          endSec: 2,
+          shotType: recommended?.scale ?? '中景',
+          cameraMove: recommended?.cameraMove ?? '固定',
+          action: '新镜头先交代空间与主体位置。',
+          dialogue: '无台词，仅环境音',
+        },
+        {
+          id: `${uid()}-b2`,
+          startSec: 2,
+          endSec: 5,
+          shotType: '近景',
+          cameraMove: '推镜',
+          action: '镜头靠近主体，停在可继续编辑的结束构图。',
+        },
+      ],
     },
     {
       visualStyle: references?.visualStyle || styleTemplate?.visualStyle,
@@ -190,4 +276,16 @@ export function createBlankShot(
       styleLabel: references?.styleLabel,
     },
   )
+  if (!styleTemplate) return enriched
+  return {
+    ...enriched,
+    imagePrompt: applyTemplateKeywords(enriched.imagePrompt, styleTemplate.imagePromptKeywords),
+    videoPrompt: applyTemplateKeywords(enriched.videoPrompt, styleTemplate.videoPromptKeywords),
+    imagePromptEn: enriched.imagePromptEn
+      ? applyTemplateKeywords(enriched.imagePromptEn, styleTemplate.imagePromptKeywords)
+      : enriched.imagePromptEn,
+    videoPromptEn: enriched.videoPromptEn
+      ? applyTemplateKeywords(enriched.videoPromptEn, styleTemplate.videoPromptKeywords)
+      : enriched.videoPromptEn,
+  }
 }

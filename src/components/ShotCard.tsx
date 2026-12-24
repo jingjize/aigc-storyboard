@@ -1,19 +1,26 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   applyDisplayedPrompt,
   composeExportPrompt,
-  enrichShotPrompts,
   getDisplayedPrompt,
   type PromptLanguage,
 } from '../../shared/ai/promptCanon'
+import {
+  applyComposedVideoPrompts,
+  BEAT_CAMERA_MOVES,
+  BEAT_SHOT_TYPES,
+  createBeat,
+  deriveBeatsFromShot,
+  promptsMatchBeats,
+  rescaleBeats,
+  summarizeBeatBadges,
+  syncShotFromBeats,
+} from '../../shared/ai/shotBeats'
 import { refineShotWithFallback } from '../lib/aiClient'
-import type { CameraMove, Shot, ShotScale, TemplatePreviewTint } from '../types/storyboard'
+import type { Shot, ShotBeat, TemplatePreviewTint } from '../types/storyboard'
 import { ShotPreview } from './ShotPreview'
 
-const REFINE_PRESETS = ['细化 0-Xs 动作', '增强电影运镜', '润色人物台词', '强化参考图一致性']
-
-const SCALES: ShotScale[] = ['特写', '近景', '中景', '全景', '远景', '大远景']
-const MOVES: CameraMove[] = ['固定', '推镜', '拉镜', '摇镜', '移镜', '跟镜', '环绕', '升降']
+const REFINE_PRESETS = ['细化时间段动作', '增强电影运镜', '润色人物台词', '强化参考图一致性']
 
 interface ShotCardProps {
   shot: Shot
@@ -39,11 +46,12 @@ interface ShotCardProps {
   attachReferenceImages: boolean
   referenceImages: Array<{ kind: 'character' | 'style'; label?: string; imageUrl: string }>
   promptLang: PromptLanguage
+  onPromptLangChange?: (language: PromptLanguage) => void
   prevShotSummary?: string
   nextShotSummary?: string
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+function CopyButton({ text, label, prominent = false }: { text: string; label: string; prominent?: boolean }) {
   const [copied, setCopied] = useState(false)
 
   const copy = async () => {
@@ -65,10 +73,14 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     <button
       type="button"
       onClick={copy}
-      className="shrink-0 border border-line px-2 py-1 text-[10px] text-accent transition hover:border-accent"
+      className={
+        prominent
+          ? 'border border-accent bg-accent px-2.5 py-1 text-[11px] font-medium text-[#fff8ef] hover:bg-accent-dim'
+          : 'shrink-0 border border-line px-2 py-1 text-[10px] text-accent transition hover:border-accent'
+      }
       title={`复制${label}`}
     >
-      {copied ? '已复制' : '复制'}
+      {copied ? '已复制' : prominent ? '一键复制' : '复制'}
     </button>
   )
 }
@@ -97,6 +109,7 @@ export function ShotCard({
   attachReferenceImages,
   referenceImages,
   promptLang,
+  onPromptLangChange,
   prevShotSummary,
   nextShotSummary,
 }: ShotCardProps) {
@@ -105,13 +118,31 @@ export function ShotCard({
   const [refining, setRefining] = useState(false)
   const [refineError, setRefineError] = useState<string | null>(null)
   const [previousShot, setPreviousShot] = useState<Shot | null>(null)
-  const patch = (partial: Partial<Shot>) => onChange({ ...shot, ...partial })
+  const [auxOpen, setAuxOpen] = useState(false)
+  const [promptExpanded, setPromptExpanded] = useState(false)
+  const beats = useMemo(() => deriveBeatsFromShot(shot), [shot])
+  const badges = summarizeBeatBadges(beats)
   const promptContext = {
     visualStyle,
     characterLabels: referenceImages.filter((item) => item.kind === 'character').map((item) => item.label || '').filter(Boolean),
     styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
   }
-  const syncPrompts = () => onChange(enrichShotPrompts(shot, promptContext))
+  const videoPrompt = getDisplayedPrompt(shot, 'video', promptLang)
+  const promptRows = Math.max(promptExpanded ? 16 : 10, videoPrompt.split('\n').length + 1)
+
+  const commitShot = (next: Shot, recompose: boolean) => {
+    const synced = syncShotFromBeats({ ...next, beats: deriveBeatsFromShot(next) })
+    onChange(recompose ? applyComposedVideoPrompts(synced, promptContext) : synced)
+  }
+
+  const updateBeats = (nextBeats: ShotBeat[], durationSec = shot.durationSec) => {
+    const next = { ...shot, durationSec, beats: nextBeats }
+    commitShot(next, promptsMatchBeats(shot, promptContext) || !shot.videoPrompt.trim())
+  }
+
+  const patchBeat = (beatId: string, partial: Partial<ShotBeat>) => {
+    updateBeats(beats.map((beat) => (beat.id === beatId ? { ...beat, ...partial } : beat)))
+  }
 
   const runRefine = async (nextInstruction = instruction) => {
     const text = nextInstruction.trim()
@@ -153,7 +184,7 @@ export function ShotCard({
       }`}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center bg-accent text-xs font-semibold text-[#fff8ef]">
             {index + 1}
           </span>
@@ -173,13 +204,6 @@ export function ShotCard({
             className="border border-line px-2 py-1 text-xs text-accent hover:border-accent disabled:opacity-30"
           >
             下一镜
-          </button>
-          <button
-            type="button"
-            onClick={() => setRefineOpen((open) => !open)}
-            className="border border-accent px-2 py-1 text-xs text-accent hover:bg-[#fff8ef]"
-          >
-            AI 完善本镜
           </button>
         </div>
         <div className="flex items-center gap-1">
@@ -207,6 +231,27 @@ export function ShotCard({
           >
             删除
           </button>
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <label className="block text-xs text-muted">
+          时长（秒）
+          <input
+            type="number"
+            min={1}
+            max={120}
+            value={shot.durationSec}
+            onChange={(event) => {
+              const durationSec = Math.max(1, Number(event.target.value) || 1)
+              updateBeats(rescaleBeats(beats, durationSec), durationSec)
+            }}
+            className="mt-1 w-24 border border-line px-2 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+          />
+        </label>
+        <div className="flex flex-wrap gap-2 pb-1">
+          <span className="border border-accent/40 bg-[#fff8ef] px-2 py-1 text-[11px] text-accent">{badges.scales}</span>
+          <span className="border border-line bg-[#fffaf2] px-2 py-1 text-[11px] text-ink">{badges.moves}</span>
         </div>
       </div>
 
@@ -283,138 +328,228 @@ export function ShotCard({
           promptLang={promptLang}
         />
         <div className="min-w-0 flex-1">
-      <div className="grid gap-3 sm:grid-cols-3">
-        <label className="block text-xs text-muted">
-          景别
-          <select
-            value={shot.scale}
-            onChange={(event) => patch({ scale: event.target.value as ShotScale })}
-            className="mt-1 w-full border border-line px-2 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-          >
-            {SCALES.map((scale) => (
-              <option key={scale} value={scale}>
-                {scale}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-xs text-muted">
-          运镜
-          <select
-            value={shot.cameraMove}
-            onChange={(event) => patch({ cameraMove: event.target.value as CameraMove })}
-            className="mt-1 w-full border border-line px-2 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-          >
-            {MOVES.map((move) => (
-              <option key={move} value={move}>
-                {move}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-xs text-muted">
-          时长（秒）
-          <input
-            type="number"
-            min={1}
-            max={120}
-            value={shot.durationSec}
-            onChange={(event) =>
-              patch({ durationSec: Math.max(1, Number(event.target.value) || 1) })
-            }
-            className="mt-1 w-full border border-line px-2 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-          />
-        </label>
-      </div>
+          <section className="border-2 border-accent bg-[#fff8ef] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm text-accent">AI 生视频 Prompt</h3>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex border border-accent/40 bg-[#fffaf2] p-0.5" role="group" aria-label="本镜提示词语言">
+                  <button
+                    type="button"
+                    onClick={() => onPromptLangChange?.('zh')}
+                    className={`px-2 py-1 text-[11px] ${promptLang === 'zh' ? 'bg-accent text-[#fff8ef]' : 'text-muted'}`}
+                  >
+                    中文
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPromptLangChange?.('en')}
+                    className={`px-2 py-1 text-[11px] ${promptLang === 'en' ? 'bg-accent text-[#fff8ef]' : 'text-muted'}`}
+                  >
+                    EN
+                  </button>
+                </div>
+                <CopyButton
+                  prominent
+                  text={composeExportPrompt('video', shot, promptContext, promptLang)}
+                  label="生视频 Prompt"
+                />
+                <button
+                  type="button"
+                  onClick={() => onChange(applyComposedVideoPrompts(syncShotFromBeats({ ...shot, beats }), promptContext))}
+                  className="border border-accent px-2 py-1 text-[11px] text-accent hover:bg-[#fffaf2]"
+                >
+                  从时间段合成
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRefineOpen((open) => !open)}
+                  className="border border-accent px-2 py-1 text-[11px] text-accent hover:bg-[#fffaf2]"
+                >
+                  AI 完善本镜
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPromptExpanded((open) => !open)}
+                  className="border border-line px-2 py-1 text-[11px] text-muted hover:text-ink"
+                >
+                  {promptExpanded ? '收起完整 Prompt' : '放大查看完整 Prompt'}
+                </button>
+              </div>
+            </div>
+            <textarea
+              rows={promptRows}
+              value={videoPrompt}
+              onChange={(event) => onChange(applyDisplayedPrompt(shot, 'video', promptLang, event.target.value))}
+              className="mt-2 w-full border border-accent/30 bg-[#fffaf2] px-3 py-3 font-mono text-sm leading-7 text-ink focus:border-accent focus:outline-none"
+            />
+          </section>
 
-      <label className="mt-3 block text-xs text-muted">
-        画面描述
-        <textarea
-          rows={3}
-          value={shot.sceneDescription}
-          onChange={(event) => patch({ sceneDescription: event.target.value })}
-          className="mt-1 w-full border border-line px-3 py-2 text-sm leading-relaxed text-ink focus:border-accent focus:outline-none"
-        />
-      </label>
+          <section className="mt-3 border border-line bg-[#fffaf2] p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm text-ink">时间段节拍</h3>
+              <div className="flex gap-2">
+                {beats.length < 2 && (
+                  <button
+                    type="button"
+                    onClick={() => updateBeats(deriveBeatsFromShot({ ...shot, beats: undefined }))}
+                    className="border border-line px-2 py-1 text-[11px] text-accent hover:border-accent"
+                  >
+                    拆成多段
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextBeat = createBeat(beats[beats.length - 1], Math.max(shot.durationSec, (beats[beats.length - 1]?.endSec || 0) + 2))
+                    updateBeats([...beats, nextBeat], Math.max(shot.durationSec, nextBeat.endSec))
+                  }}
+                  className="border border-accent px-2 py-1 text-[11px] text-accent hover:bg-[#fff8ef]"
+                >
+                  + 添加时间段
+                </button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {beats.map((beat) => (
+                <div key={beat.id} className="grid gap-2 border border-line bg-surface p-2 md:grid-cols-[88px_88px_88px_88px_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <label className="text-[10px] text-muted">
+                    起
+                    <input
+                      type="number"
+                      min={0}
+                      value={beat.startSec}
+                      onChange={(event) => patchBeat(beat.id, { startSec: Math.max(0, Number(event.target.value) || 0) })}
+                      className="mt-1 w-full border border-line px-2 py-1 text-xs text-ink"
+                    />
+                  </label>
+                  <label className="text-[10px] text-muted">
+                    止
+                    <input
+                      type="number"
+                      min={1}
+                      value={beat.endSec}
+                      onChange={(event) => patchBeat(beat.id, { endSec: Math.max(beat.startSec + 1, Number(event.target.value) || 1) })}
+                      className="mt-1 w-full border border-line px-2 py-1 text-xs text-ink"
+                    />
+                  </label>
+                  <label className="text-[10px] text-muted">
+                    景别
+                    <select
+                      value={beat.shotType}
+                      onChange={(event) => patchBeat(beat.id, { shotType: event.target.value })}
+                      className="mt-1 w-full border border-line px-1 py-1 text-xs text-ink"
+                    >
+                      {[beat.shotType, ...BEAT_SHOT_TYPES.filter((item) => item !== beat.shotType)].map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-[10px] text-muted">
+                    运镜
+                    <select
+                      value={beat.cameraMove}
+                      onChange={(event) => patchBeat(beat.id, { cameraMove: event.target.value })}
+                      className="mt-1 w-full border border-line px-1 py-1 text-xs text-ink"
+                    >
+                      {[beat.cameraMove, ...BEAT_CAMERA_MOVES.filter((item) => item !== beat.cameraMove)].map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-[10px] text-muted">
+                    画面动作
+                    <input
+                      value={beat.action}
+                      onChange={(event) => patchBeat(beat.id, { action: event.target.value })}
+                      className="mt-1 w-full border border-line px-2 py-1 text-xs text-ink"
+                    />
+                  </label>
+                  <label className="text-[10px] text-muted">
+                    本段台词
+                    <input
+                      value={beat.dialogue ?? ''}
+                      onChange={(event) => patchBeat(beat.id, { dialogue: event.target.value })}
+                      className="mt-1 w-full border border-line px-2 py-1 text-xs text-ink"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={beats.length <= 1}
+                    onClick={() => updateBeats(beats.filter((item) => item.id !== beat.id))}
+                    className="self-end border border-line px-2 py-1 text-[11px] text-red-800 disabled:opacity-30"
+                  >
+                    删除
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
 
-      <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
-        <span>当前提示词语言：{promptLang === 'zh' ? '中文' : 'EN'}</span>
-        <button
-          type="button"
-          onClick={syncPrompts}
-          className="border border-line px-2 py-1 text-[10px] text-accent hover:border-accent"
-        >
-          同步参考与时间段
-        </button>
-      </div>
-      <PromptField
-        label={`AI 生图 Prompt（${promptLang === 'zh' ? '中文' : 'EN'}）`}
-        value={getDisplayedPrompt(shot, 'image', promptLang)}
-        onChange={(value) => onChange(applyDisplayedPrompt(shot, 'image', promptLang, value))}
-        copyText={composeExportPrompt('image', shot, promptContext, promptLang)}
-        copyLabel="生图 Prompt"
-      />
-      <PromptField
-        label={`AI 生视频 Prompt（${promptLang === 'zh' ? '中文' : 'EN'}）`}
-        value={getDisplayedPrompt(shot, 'video', promptLang)}
-        onChange={(value) => onChange(applyDisplayedPrompt(shot, 'video', promptLang, value))}
-        copyText={composeExportPrompt('video', shot, promptContext, promptLang)}
-        copyLabel="生视频 Prompt"
-        rows={5}
-      />
-
-      <label className="mt-3 block text-xs text-muted">
-        旁白 / 台词
-        <textarea
-          rows={2}
-          value={shot.subtitle}
-          onChange={(event) => patch({ subtitle: event.target.value })}
-          className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-        />
-      </label>
-
-      <label className="mt-3 block text-xs text-muted">
-        音效 / BGM
-        <textarea
-          rows={2}
-          value={shot.audio ?? ''}
-          onChange={(event) => patch({ audio: event.target.value })}
-          className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-        />
-      </label>
+          <section className="mt-3 border border-line">
+            <button
+              type="button"
+              onClick={() => setAuxOpen((open) => !open)}
+              className="flex w-full items-center justify-between px-3 py-2 text-left text-sm text-ink hover:bg-[#fffaf2]"
+            >
+              <span>辅助信息与首帧生图 Prompt</span>
+              <span className="text-xs text-muted">{auxOpen ? '收起' : '展开'}</span>
+            </button>
+            {auxOpen && (
+              <div className="border-t border-line p-3">
+                <label className="block text-xs text-muted">
+                  画面描述
+                  <textarea
+                    rows={3}
+                    value={shot.sceneDescription}
+                    onChange={(event) => onChange({ ...shot, sceneDescription: event.target.value })}
+                    className="mt-1 w-full border border-line px-3 py-2 text-sm leading-relaxed text-ink focus:border-accent focus:outline-none"
+                  />
+                </label>
+                <label className="mt-3 block text-xs text-muted">
+                  <span className="flex items-center justify-between gap-2">
+                    AI 生图 Prompt（首帧参考 · {promptLang === 'zh' ? '中文' : 'EN'}）
+                    <CopyButton
+                      text={composeExportPrompt('image', shot, promptContext, promptLang)}
+                      label="生图 Prompt"
+                    />
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={getDisplayedPrompt(shot, 'image', promptLang)}
+                    onChange={(event) => onChange(applyDisplayedPrompt(shot, 'image', promptLang, event.target.value))}
+                    className="mt-1 w-full border border-line px-3 py-2 font-mono text-xs leading-relaxed text-ink focus:border-accent focus:outline-none"
+                  />
+                </label>
+                <label className="mt-3 block text-xs text-muted">
+                  旁白 / 台词汇总
+                  <textarea
+                    rows={2}
+                    value={shot.subtitle}
+                    onChange={(event) => onChange({ ...shot, subtitle: event.target.value })}
+                    className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                  />
+                </label>
+                <label className="mt-3 block text-xs text-muted">
+                  音效 / BGM
+                  <textarea
+                    rows={2}
+                    value={shot.audio ?? ''}
+                    onChange={(event) => {
+                      const next = { ...shot, audio: event.target.value }
+                      onChange(promptsMatchBeats(shot, promptContext) ? applyComposedVideoPrompts(next, promptContext) : next)
+                    }}
+                    className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+                  />
+                </label>
+              </div>
+            )}
+          </section>
         </div>
       </div>
     </article>
-  )
-}
-
-function PromptField({
-  label,
-  value,
-  onChange,
-  copyText,
-  copyLabel,
-  rows = 3,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  copyText: string
-  copyLabel: string
-  rows?: number
-}) {
-  return (
-    <label className="mt-3 block text-xs text-muted">
-      <span className="flex items-center justify-between gap-2">
-        {label}
-        <CopyButton text={copyText} label={copyLabel} />
-      </span>
-      <textarea
-        rows={rows}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="mt-1 w-full border border-line px-3 py-2 font-mono text-xs leading-relaxed text-ink focus:border-accent focus:outline-none"
-      />
-    </label>
   )
 }
