@@ -9,6 +9,7 @@ interface ShotCardProps {
   shot: Shot
   index: number
   highlighted: boolean
+  ideaId: string
   ideaTitle: string
   visualStyle: string
   tags: string[]
@@ -56,6 +57,7 @@ export function ShotCard({
   shot,
   index,
   highlighted,
+  ideaId,
   ideaTitle,
   visualStyle,
   tags,
@@ -116,6 +118,7 @@ export function ShotCard({
         <ShotPreview
           shot={shot}
           index={index}
+          ideaId={ideaId}
           ideaTitle={ideaTitle}
           visualStyle={visualStyle}
           tags={tags}

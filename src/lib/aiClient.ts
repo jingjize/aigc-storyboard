@@ -145,14 +145,36 @@ export async function generateIdeaWithAiFallback(
   }
 }
 
-export async function generateShotImage(prompt: string): Promise<{ imageUrl: string; sourceFormat: 'b64_json' | 'url' }> {
+export async function generateShotImage(
+  prompt: string,
+  ids: { ideaId?: string; shotId?: string } = {},
+): Promise<{ imageUrl: string; sourceFormat: 'b64_json' | 'url' }> {
   const response = await fetch('/api/ai/generate-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify({ prompt, ideaId: ids.ideaId, shotId: ids.shotId }),
   })
   if (!response.ok) throw await readError(response)
   const payload = (await response.json()) as { imageUrl?: string; sourceFormat?: 'b64_json' | 'url' }
   if (!payload.imageUrl) throw new AiClientError('生图接口未返回图片。')
   return { imageUrl: payload.imageUrl, sourceFormat: payload.sourceFormat ?? 'b64_json' }
+}
+
+export async function uploadShotAsset(options: {
+  ideaId: string
+  shotId: string
+  dataUrl: string
+}): Promise<string | null> {
+  try {
+    const response = await fetch('/api/assets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options),
+    })
+    if (!response.ok) return null
+    const payload = (await response.json()) as { imageUrl?: string }
+    return typeof payload.imageUrl === 'string' && payload.imageUrl.startsWith('/api/assets/') ? payload.imageUrl : null
+  } catch {
+    return null
+  }
 }

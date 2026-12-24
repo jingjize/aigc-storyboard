@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'esbuild'
@@ -11,6 +12,9 @@ const appBase = `http://127.0.0.1:${appPort}`
 const workdir = mkdtempSync(join(tmpdir(), 'storyboard-ai-'))
 const configPath = join(workdir, 'ai-config.json')
 const dataPath = join(workdir, 'store.json')
+const assetsDir = join(workdir, '.storyboard-assets')
+const TINY_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -65,12 +69,57 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
+function listAssetFiles(dir = assetsDir) {
+  if (!existsSync(dir)) return []
+  const files = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) files.push(...listAssetFiles(full))
+    else files.push(full)
+  }
+  return files
+}
+
+async function assertPersistedAsset(imageUrl, label) {
+  assert(String(imageUrl).startsWith('/api/assets/'), `${label} did not return /api/assets path: ${imageUrl}`)
+  const relative = String(imageUrl).slice('/api/assets/'.length)
+  const filePath = join(assetsDir, relative)
+  assert(existsSync(filePath), `${label} file missing: ${filePath}`)
+  const bytes = readFileSync(filePath)
+  assert(bytes.length > 8, `${label} file empty`)
+  const response = await fetch(`${appBase}${imageUrl}`)
+  assert(response.ok, `${label} GET ${imageUrl} failed: ${response.status}`)
+  const contentType = response.headers.get('content-type') || ''
+  assert(contentType.startsWith('image/'), `${label} Content-Type mismatch: ${contentType}`)
+  const fetched = Buffer.from(await response.arrayBuffer())
+  assert(fetched.equals(bytes), `${label} GET bytes did not match disk file`)
+}
+
+function rawGet(path) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: appPort, path, method: 'GET' }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () =>
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks),
+        }),
+      )
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
 const mock = start('node', ['scripts/mock-openai-server.mjs'], {
   MOCK_OPENAI_PORT: String(mockPort),
 })
 const vite = start('node', ['./node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(appPort), '--strictPort'], {
   STORYBOARD_AI_CONFIG_PATH: configPath,
   STORYBOARD_DATA_PATH: dataPath,
+  STORYBOARD_ASSETS_DIR: assetsDir,
   LLM_API_KEY: '',
   IMAGE_API_KEY: '',
   LLM_BASE_URL: mockBase,
@@ -156,11 +205,11 @@ try {
   const imageB64 = await jsonFetch('/api/ai/generate-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9' }),
+    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9', ideaId: 'idea-b64', shotId: 'shot-b64' }),
   })
   assert(imageB64.response.ok, `b64 image generation failed: ${JSON.stringify(imageB64.payload)}`)
-  assert(String(imageB64.payload.imageUrl).startsWith('data:image/'), 'b64_json was not converted to data URL')
   assert(imageB64.payload.sourceFormat === 'b64_json', 'expected b64_json source format')
+  await assertPersistedAsset(imageB64.payload.imageUrl, 'OpenAI b64_json')
 
   await jsonFetch('/api/ai/config', {
     method: 'PUT',
@@ -172,11 +221,11 @@ try {
   const imageUrl = await jsonFetch('/api/ai/generate-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9' }),
+    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9', ideaId: 'idea-url', shotId: 'shot-url' }),
   })
   assert(imageUrl.response.ok, `url image generation failed: ${JSON.stringify(imageUrl.payload)}`)
-  assert(String(imageUrl.payload.imageUrl).startsWith('data:image/'), 'url image was not proxied to data URL')
   assert(imageUrl.payload.sourceFormat === 'url', 'expected url source format')
+  await assertPersistedAsset(imageUrl.payload.imageUrl, 'OpenAI url')
 
   await jsonFetch('/api/ai/config', {
     method: 'PUT',
@@ -234,11 +283,11 @@ try {
   const wavespeedImage = await jsonFetch('/api/ai/generate-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9' }),
+    body: JSON.stringify({ prompt: 'watercolor alley --ar 16:9', ideaId: 'idea-wavespeed', shotId: 'shot-wavespeed' }),
   })
   assert(wavespeedImage.response.ok, `WaveSpeed image generation failed: ${JSON.stringify(wavespeedImage.payload)}`)
-  assert(String(wavespeedImage.payload.imageUrl).startsWith('data:image/'), 'WaveSpeed output URL was not converted to data URL')
   assert(wavespeedImage.payload.provider === 'wavespeed', 'expected wavespeed provider on image response')
+  await assertPersistedAsset(wavespeedImage.payload.imageUrl, 'WaveSpeed')
   const statsAfterGenerate = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
   assert(statsAfterGenerate.posts === 1, 'WaveSpeed submit POST should happen once without automatic retry')
   assert(statsAfterGenerate.lastSize === '1280*720', `WaveSpeed size should use asterisk separator: ${statsAfterGenerate.lastSize}`)
@@ -303,6 +352,53 @@ try {
     body: JSON.stringify({ title: '再次回退', visualStyle: '水彩', targetDurationSec: 30, tags: ['短视频'] }),
   })
   assert(fallbackAgain.response.status === 409 && fallbackAgain.payload.fallback === true, 'cleared key should fall back again')
+
+  const uploaded = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'upload-idea', shotId: 'upload-shot', dataUrl: TINY_PNG }),
+  })
+  assert(uploaded.response.ok, `POST /api/assets failed: ${JSON.stringify(uploaded.payload)}`)
+  await assertPersistedAsset(uploaded.payload.imageUrl, 'upload')
+
+  const initialStore = await jsonFetch('/api/store')
+  assert(initialStore.response.ok, 'GET /api/store failed before migration')
+  const legacyStore = structuredClone(initialStore.payload)
+  assert(legacyStore.ideas?.[0]?.shots?.[0], 'store should contain a shot for migration')
+  legacyStore.ideas[0].shots[0].imageUrl = TINY_PNG
+  writeFileSync(dataPath, `${JSON.stringify(legacyStore, null, 2)}\n`)
+  const migrated = await jsonFetch('/api/store')
+  const migratedUrl = migrated.payload.ideas[0].shots[0].imageUrl
+  assert(String(migratedUrl).startsWith('/api/assets/'), `legacy base64 was not migrated: ${migratedUrl}`)
+  await assertPersistedAsset(migratedUrl, 'migrated store')
+  const diskStore = JSON.parse(readFileSync(dataPath, 'utf8'))
+  assert(String(diskStore.ideas[0].shots[0].imageUrl).startsWith('/api/assets/'), 'migrated JSON still contains a data URL')
+  assert(!JSON.stringify(diskStore).includes('data:image/png;base64'), 'migrated JSON still embeds bitmap base64')
+
+  const putLegacy = structuredClone(diskStore)
+  putLegacy.ideas[0].shots[0].imageUrl = TINY_PNG
+  const putMigrated = await jsonFetch('/api/store', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(putLegacy),
+  })
+  assert(putMigrated.response.ok, `PUT /api/store migration failed: ${JSON.stringify(putMigrated.payload)}`)
+  assert(
+    String(putMigrated.payload.ideas[0].shots[0].imageUrl).startsWith('/api/assets/'),
+    'PUT /api/store did not migrate bitmap data URL',
+  )
+
+  const traversal = await rawGet('/api/assets/../../package.json')
+  assert(traversal.status === 400 || traversal.status === 403, `path traversal should be rejected, got ${traversal.status}`)
+  assert(!traversal.body.toString('utf8').includes('"name": "aigc-storyboard"'), 'path traversal leaked package.json')
+  const encodedTraversal = await rawGet('/api/assets/%2e%2e/%2e%2e/package.json')
+  assert(
+    encodedTraversal.status === 400 || encodedTraversal.status === 403,
+    `encoded path traversal should be rejected, got ${encodedTraversal.status}`,
+  )
+  assert(!encodedTraversal.body.toString('utf8').includes('"name": "aigc-storyboard"'), 'encoded traversal leaked package.json')
+
+  assert(listAssetFiles().length >= 4, 'expected generated, uploaded and migrated files under assets dir')
 
   console.log('AI end-to-end test passed')
 } catch (error) {

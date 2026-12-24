@@ -54,16 +54,17 @@ async function fetchRemoteStore(): Promise<StoryboardStore | null> {
   }
 }
 
-async function putRemoteStore(store: StoryboardStore): Promise<boolean> {
+async function putRemoteStore(store: StoryboardStore): Promise<StoryboardStore | null> {
   try {
     const response = await fetch('/api/store', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(store),
     })
-    return response.ok
+    if (!response.ok) return null
+    return normalizeStore(await response.json())
   } catch {
-    return false
+    return null
   }
 }
 
@@ -83,13 +84,13 @@ export async function syncSharedStore(): Promise<SyncResult> {
   }
 
   const merged = mergeStores(readLocalStore(), remote)
-  writeLocalStore(merged)
-  await putRemoteStore(merged)
+  const saved = (await putRemoteStore(merged)) ?? merged
+  writeLocalStore(saved)
   return {
     mode: 'file',
-    ideas: merged.ideas,
-    customTemplates: merged.customTemplates,
-    updatedAt: merged.updatedAt,
+    ideas: saved.ideas,
+    customTemplates: saved.customTemplates,
+    updatedAt: saved.updatedAt,
   }
 }
 
@@ -97,8 +98,8 @@ async function pushLocalStore(): Promise<void> {
   const remote = await fetchRemoteStore()
   if (!remote) return
   const merged = mergeStores(readLocalStore(), remote)
-  writeLocalStore(merged)
-  await putRemoteStore(merged)
+  const saved = (await putRemoteStore(merged)) ?? merged
+  writeLocalStore(saved)
 }
 
 export function loadCustomTemplates(): StyleTemplate[] {

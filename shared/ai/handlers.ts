@@ -4,6 +4,7 @@ import { readSharedStore } from '../sharedStore'
 import type { IdeaTag, NewIdeaForm } from '../../src/types/storyboard'
 import { isEndpointConfigured, readAiPublicConfig, readAiRuntimeConfig, writeAiRuntimeConfig } from './configStore'
 import { readBody, sendJson } from './http'
+import { persistImageDataUrl } from '../assets'
 import { resolveGeneratedImage } from './imageResult'
 import { AiUpstreamError, createChatCompletion, createImageGeneration, testEndpointConnectivity } from './openaiClient'
 import { parseStoryboardContent, StoryboardParseError } from './parseStoryboard'
@@ -153,18 +154,20 @@ export async function handleGenerateImage(req: IncomingMessage, res: ServerRespo
   }
 
   try {
-    const body = (await parseJsonBody(req)) as { prompt?: string }
+    const body = (await parseJsonBody(req)) as { prompt?: string; ideaId?: string; shotId?: string }
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
     if (!prompt) {
       sendJson(res, 400, { error: '生图需要提供 Prompt。' })
       return
     }
+    const ideaId = typeof body.ideaId === 'string' ? body.ideaId : undefined
+    const shotId = typeof body.shotId === 'string' ? body.shotId : undefined
     if (runtime.image.provider === 'wavespeed') {
-      const imageUrl = await generateWaveSpeedImage(runtime.image, prompt)
+      const dataUrl = await generateWaveSpeedImage(runtime.image, prompt)
       sendJson(res, 200, {
         source: 'ai',
         provider: 'wavespeed',
-        imageUrl,
+        imageUrl: persistImageDataUrl(dataUrl, ideaId, shotId),
         sourceFormat: 'url',
       })
       return
@@ -174,7 +177,7 @@ export async function handleGenerateImage(req: IncomingMessage, res: ServerRespo
     sendJson(res, 200, {
       source: 'ai',
       provider: 'openai',
-      imageUrl: resolved.imageUrl,
+      imageUrl: persistImageDataUrl(resolved.imageUrl, ideaId, shotId),
       sourceFormat: resolved.sourceFormat,
     })
   } catch (error) {

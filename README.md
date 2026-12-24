@@ -15,6 +15,8 @@ npm run dev
 
 开发模式下，网页会通过 `/api/store` 与项目根目录 `.storyboard-data.json` 双向同步。可用环境变量 `STORYBOARD_DATA_PATH` 指定共享文件路径。静态打包且没有该接口时，会静默回退到浏览器 `localStorage`。
 
+分镜图片默认落盘到与数据文件同级的 `.storyboard-assets/`（默认即项目根目录），可用 `STORYBOARD_ASSETS_DIR` 覆盖。文件按 `.storyboard-assets/<ideaId>/<shotId>-<短哈希>.<png|jpg|webp|gif>` 组织，方便直接在文件夹里取原图。该目录已加入 `.gitignore`。开发服务器提供 `GET /api/assets/...` 读取图片，以及 `POST /api/assets` 上传参考图。读取或写入共享 JSON 时，会把旧的 `data:image/(png|jpeg|jpg|webp|gif);base64,...` 自动迁出为独立文件，并把字段替换为 `/api/assets/...`；本地轻量模拟示意 SVG 保持原样。
+
 侧栏「重置示例数据」可恢复三条预置中文点子；「同步刷新」可立即拉取 Agent / MCP 写入的最新数据。
 
 ## 真实 LLM / 生图接入
@@ -31,13 +33,14 @@ npm run dev
 - `POST /api/ai/test`
 - `POST /api/ai/generate-storyboard`
 - `POST /api/ai/generate-image`
+- `GET /api/assets/...` / `POST /api/assets`
 
 页面保存的配置写入项目根目录 `.storyboard-ai-config.json`（已加入 `.gitignore`）。`GET /api/ai/config` 只返回脱敏后的 Key 状态。也可先复制 `.env.example` 为 `.env`，用环境变量提供默认值：
 
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`
 - `IMAGE_PROVIDER`（`openai` 或 `wavespeed`） / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL`
 
-新建点子时：已配置 LLM 则生成真实结构化分镜脚本，**不会自动全量生图**。在分镜卡片 16:9 预览框中按需点击「生成分镜图」。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url`，由服务端拉取并转成 data URL，避免外链过期和前端跨域。
+新建点子时：已配置 LLM 则生成真实结构化分镜脚本，**不会自动全量生图**。在分镜卡片 16:9 预览框中按需点击「生成分镜图」。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url` 或 `b64_json`，由服务端拉取/解码后写入 `.storyboard-assets/`，并返回 `/api/assets/...`，避免把高清图塞进 JSON 与 `localStorage`。手动上传或粘贴参考图在开发模式下也会先落盘；静态无后端时继续回退 Base64，保证离线可用。
 
 选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`，默认模型为 `wavespeed-ai/z-image/turbo`，尺寸使用 `1280*720` 以适配 16:9 预览框。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
 
@@ -84,7 +87,7 @@ npm run build:mcp
 npm run test:mcp
 ```
 
-AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、`b64_json` / `url` 生图、WaveSpeedAI v3 异步轮询、401/500 报错和未配置回退）：
+AI 真实链路测试（启动本地 Mock Server 与开发服务，覆盖 markdown fence、`b64_json` / `url` 生图落盘、`POST /api/assets` 上传、旧 Base64 自动迁移、路径穿越拒绝、WaveSpeedAI v3 异步轮询、401/500 报错和未配置回退）：
 
 ```bash
 npm run test:ai

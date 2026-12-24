@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { storyboardAiPlugin } from './shared/ai/vitePlugin'
+import { handleAssetRequest } from './shared/assets'
 import { getStoryboardDataPath, readSharedStore, writeSharedStore } from './shared/sharedStore'
 import { normalizeStore } from './src/lib/storeNormalize'
 
@@ -23,6 +24,7 @@ function storyboardStorePlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split('?')[0]
+        const rawUrl = ((req as { originalUrl?: string }).originalUrl || req.url || '').split('?')[0]
         if (url === '/api/mcp-info' && req.method === 'GET') {
           const projectRoot = resolve('.')
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -34,6 +36,23 @@ function storyboardStorePlugin(): Plugin {
             }),
           )
           return
+        }
+
+        if (
+          url === '/api/assets' ||
+          url?.startsWith('/api/assets/') ||
+          rawUrl === '/api/assets' ||
+          rawUrl.startsWith('/api/assets/')
+        ) {
+          try {
+            const handled = await handleAssetRequest(req, res)
+            if (handled) return
+          } catch {
+            res.statusCode = 500
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.end(JSON.stringify({ error: '素材接口处理失败。' }))
+            return
+          }
         }
 
         if (url !== '/api/store') {

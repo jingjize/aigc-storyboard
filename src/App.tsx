@@ -313,6 +313,7 @@ export default function App() {
                   shot={shot}
                   index={index}
                   highlighted={shot.id === highlightedShotId}
+                  ideaId={selected.id}
                   ideaTitle={selected.title}
                   visualStyle={selected.visualStyle}
                   tags={selected.tags}

@@ -1,5 +1,6 @@
 import { chromium } from 'playwright'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -87,7 +88,7 @@ await settings.getByRole('button', { name: '测试连通性' }).nth(0).click()
 await settings.getByText('LLM 连通成功').waitFor({ timeout: 10000 })
 await settings.getByRole('button', { name: '测试连通性' }).nth(1).click()
 await settings.getByText('生图服务连通成功').waitFor({ timeout: 10000 })
-await page.screenshot({ path: artifactPath('ai_openai_settings_ready.png') })
+await page.screenshot({ path: artifactPath('assets_openai_settings_ready.png') })
 await settings.getByRole('button', { name: '保存配置' }).click()
 await settings.getByText('模型配置已保存').waitFor()
 await settings.getByRole('button', { name: '关闭' }).click()
@@ -100,7 +101,7 @@ await modal.getByRole('button', { name: '生成分镜脚本' }).click()
 await page.getByRole('heading', { name: ideaTitle }).waitFor({ timeout: 15000 })
 await page.getByText('雨夜巷口，纸灯笼在风里轻轻晃动。').waitFor()
 await page.getByText('构图占位').first().waitFor()
-await page.screenshot({ path: artifactPath('ai_openai_board_ready.png') })
+await page.screenshot({ path: artifactPath('assets_openai_board_ready.png') })
 
 await page.getByRole('button', { name: '生成分镜图' }).first().click()
 await page.getByText('AI 生成').first().waitFor({ timeout: 15000 })
@@ -108,7 +109,9 @@ const preview = page.locator('article img').first()
 await preview.waitFor()
 const naturalWidth = await preview.evaluate((image) => image.naturalWidth)
 if (!naturalWidth) throw new Error('AI preview image did not render')
-await page.screenshot({ path: artifactPath('ai_openai_frame_ready.png') })
+const previewSrc = await preview.getAttribute('src')
+if (!previewSrc?.startsWith('/api/assets/')) throw new Error(`AI preview did not use persisted asset path: ${previewSrc}`)
+await page.screenshot({ path: artifactPath('assets_openai_board_preview.png') })
 
 await page.getByRole('button', { name: '模型设置' }).click()
 await settings.waitFor()
@@ -119,7 +122,7 @@ await settings.getByLabel('Model').nth(1).fill('wavespeed-ai/z-image/turbo')
 await settings.locator('input[type="password"]').nth(1).fill('sk-walkthrough-wavespeed')
 await settings.getByRole('button', { name: '测试连通性' }).nth(1).click()
 await settings.getByText('未发起真实生图 POST').waitFor({ timeout: 10000 })
-await page.screenshot({ path: artifactPath('ai_wavespeed_settings_ready.png') })
+await page.screenshot({ path: artifactPath('assets_wavespeed_settings_ready.png') })
 await settings.getByRole('button', { name: '保存配置' }).click()
 await settings.getByText('模型配置已保存').waitFor()
 await settings.getByRole('button', { name: '关闭' }).click()
@@ -133,7 +136,43 @@ const wavespeedPreview = firstShot.locator('img')
 await wavespeedPreview.waitFor()
 const wavespeedWidth = await wavespeedPreview.evaluate((image) => image.naturalWidth)
 if (!wavespeedWidth) throw new Error('WaveSpeed preview image did not render')
-await page.screenshot({ path: artifactPath('ai_wavespeed_frame_ready.png') })
+const wavespeedSrc = await wavespeedPreview.getAttribute('src')
+if (!wavespeedSrc?.startsWith('/api/assets/')) {
+  throw new Error(`WaveSpeed preview did not use persisted asset path: ${wavespeedSrc}`)
+}
+await page.screenshot({ path: artifactPath('assets_wavespeed_board_preview.png') })
+
+await page.getByRole('button', { name: '时间轴预览' }).click()
+await page.getByRole('heading', { name: '时间轴预览' }).waitFor()
+const timelineThumb = page.locator('img').first()
+await timelineThumb.waitFor()
+const timelineWidth = await timelineThumb.evaluate((image) => image.naturalWidth)
+if (!timelineWidth) throw new Error('Timeline thumbnail did not render persisted asset')
+await page.screenshot({ path: artifactPath('assets_timeline_preview.png') })
+
+await page.reload({ waitUntil: 'networkidle' })
+await page.getByRole('heading', { name: ideaTitle }).waitFor({ timeout: 15000 })
+const reloadedPreview = page.locator('article img').first()
+await reloadedPreview.waitFor()
+const reloadedWidth = await reloadedPreview.evaluate((image) => image.naturalWidth)
+if (!reloadedWidth) throw new Error('Reloaded board preview did not render persisted asset')
+const reloadedSrc = await reloadedPreview.getAttribute('src')
+if (!reloadedSrc?.startsWith('/api/assets/')) throw new Error(`Reload lost persisted asset path: ${reloadedSrc}`)
+await page.screenshot({ path: artifactPath('assets_board_after_reload.png') })
+
+const dataPath = path.resolve('.storyboard-data.json')
+const assetsRoot = path.resolve('.storyboard-assets')
+if (!existsSync(dataPath)) throw new Error('Missing .storyboard-data.json after generation')
+if (!existsSync(assetsRoot)) throw new Error('Missing .storyboard-assets directory after generation')
+const storeText = await readFile(dataPath, 'utf8')
+if (!storeText.includes('/api/assets/')) throw new Error('Store JSON does not reference /api/assets paths')
+if (storeText.includes('data:image/png;base64') || storeText.includes('data:image/jpeg;base64') || storeText.includes('data:image/webp;base64')) {
+  throw new Error('Store JSON still embeds bitmap base64 after generation')
+}
+const assetEntries = await readdir(assetsRoot, { recursive: true })
+if (!assetEntries.some((entry) => /\.(png|jpg|jpeg|webp|gif)$/i.test(String(entry)))) {
+  throw new Error('No persisted image files found under .storyboard-assets')
+}
 
 if (consoleIssues.length) {
   throw new Error(`Browser console was not clean:\n${consoleIssues.join('\n')}`)
@@ -147,7 +186,7 @@ await browser.close()
 if (mockProcess) mockProcess.kill('SIGTERM')
 
 if (!videoPath) throw new Error('Walkthrough video was not recorded')
-const demoPath = artifactPath('demo-ai-wavespeed-async.mp4')
+const demoPath = artifactPath('demo-assets-persist-reload.mp4')
 const ffmpeg = spawnSync(
   'ffmpeg',
   ['-y', '-i', videoPath, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', demoPath],

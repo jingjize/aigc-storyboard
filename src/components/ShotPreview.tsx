@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import type { Shot, TemplatePreviewTint } from '../types/storyboard'
-import { fetchAiConfig, generateShotImage } from '../lib/aiClient'
+import { fetchAiConfig, generateShotImage, uploadShotAsset } from '../lib/aiClient'
 import { compressImageBlob, generateMockFrame } from '../lib/imagePreview'
 import { clearShotPreview, previewStatusLabel } from '../lib/preview'
 import { CompositionPlaceholder } from './CompositionPlaceholder'
@@ -8,6 +8,7 @@ import { CompositionPlaceholder } from './CompositionPlaceholder'
 interface ShotPreviewProps {
   shot: Shot
   index: number
+  ideaId: string
   ideaTitle: string
   visualStyle: string
   tags: string[]
@@ -15,7 +16,7 @@ interface ShotPreviewProps {
   onChange: (shot: Shot) => void
 }
 
-export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, previewTint, onChange }: ShotPreviewProps) {
+export function ShotPreview({ shot, index, ideaId, ideaTitle, visualStyle, tags, previewTint, onChange }: ShotPreviewProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const shotRef = useRef(shot)
   const onChangeRef = useRef(onChange)
@@ -46,21 +47,26 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
     return () => window.removeEventListener('keydown', onKey)
   }, [lightbox])
 
-  const applyImage = async (blob: Blob, source: 'upload' | 'paste') => {
-    try {
-      setError(null)
-      const imageUrl = await compressImageBlob(blob)
-      onChangeRef.current({
-        ...shotRef.current,
-        imageUrl,
-        imageSource: source,
-        imageLabel: source === 'upload' ? '已上传参考图' : '已粘贴参考图',
-      })
-      setHint(source === 'upload' ? '参考图已压缩并写入该镜头' : '已粘贴剪贴板图片')
-    } catch {
-      setError('图片处理失败，请换一张本地图片再试。')
-    }
-  }
+  const applyImage = useCallback(
+    async (blob: Blob, source: 'upload' | 'paste') => {
+      try {
+        setError(null)
+        const compressed = await compressImageBlob(blob)
+        const persisted = await uploadShotAsset({ ideaId, shotId: shotRef.current.id, dataUrl: compressed })
+        const imageUrl = persisted ?? compressed
+        onChangeRef.current({
+          ...shotRef.current,
+          imageUrl,
+          imageSource: source,
+          imageLabel: source === 'upload' ? '已上传参考图' : '已粘贴参考图',
+        })
+        setHint(source === 'upload' ? '参考图已压缩并写入该镜头' : '已粘贴剪贴板图片')
+      } catch {
+        setError('图片处理失败，请换一张本地图片再试。')
+      }
+    },
+    [ideaId],
+  )
 
   useEffect(() => {
     if (!hovered && !focused) return
@@ -73,7 +79,7 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [hovered, focused])
+  }, [hovered, focused, applyImage])
 
   const handleFiles = async (files: FileList | null, source: 'upload' | 'paste') => {
     const file = files?.[0]
@@ -124,9 +130,13 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
         return
       }
 
-      const generated = await generateShotImage(shotRef.current.imagePrompt)
-      const blob = await (await fetch(generated.imageUrl)).blob()
-      const imageUrl = await compressImageBlob(blob)
+      const generated = await generateShotImage(shotRef.current.imagePrompt, {
+        ideaId,
+        shotId: shotRef.current.id,
+      })
+      const imageUrl = generated.imageUrl.startsWith('/api/assets/')
+        ? generated.imageUrl
+        : await compressImageBlob(await (await fetch(generated.imageUrl)).blob())
       onChangeRef.current({
         ...shotRef.current,
         imageUrl,
