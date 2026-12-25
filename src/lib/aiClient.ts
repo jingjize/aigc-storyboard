@@ -3,6 +3,7 @@ import { characterCastLabels } from '../../shared/ai/characterCast'
 import { buildLocalSynopsis } from '../../shared/ai/completeSynopsis'
 import { buildLocalStoryboardPlan } from '../../shared/ai/planStoryboard'
 import { applyLocalShotRefine, summarizeShot } from '../../shared/ai/refineShot'
+import { applyLocalStoryboardRefine } from '../../shared/ai/refineStoryboard'
 import { createIdeaFromForm, createIdeaFromShots } from './generateStoryboard'
 
 export type ImageProvider = 'openai' | 'wavespeed'
@@ -257,6 +258,66 @@ export async function refineShotWithFallback(input: {
       shot: local(),
       source: 'mock',
       warning: error instanceof Error ? error.message : '无法连接本地 AI 代理，已回退到本地模拟完善。',
+    }
+  }
+}
+
+export async function refineStoryboardWithFallback(input: {
+  idea: {
+    title: string
+    visualStyle: string
+    characterLabels?: string[]
+    styleLabel?: string
+    sceneLabel?: string
+  }
+  shots: Shot[]
+  instruction: string
+  scope?: 'all' | 'video' | 'image'
+}): Promise<{ shots: Shot[]; visualStyle?: string; source: 'llm' | 'mock'; warning?: string }> {
+  const local = () => applyLocalStoryboardRefine(input)
+  const restorePreview = (shots: Shot[]) =>
+    shots.map((shot, index) => {
+      const current = input.shots[index]
+      if (!current) return shot
+      return {
+        ...current,
+        ...shot,
+        id: current.id,
+        order: current.order,
+        imageUrl: current.imageUrl,
+        imageSource: current.imageSource,
+        imageLabel: current.imageLabel,
+        usePrevShotRef: current.usePrevShotRef,
+      }
+    })
+
+  try {
+    const response = await fetch('/api/ai/refine-storyboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    if (!response.ok) {
+      const error = await readError(response)
+      throw error
+    }
+    const payload = (await response.json()) as { shots?: Shot[]; visualStyle?: string; source?: 'llm' | 'mock' }
+    if (!Array.isArray(payload.shots) || payload.shots.length !== input.shots.length) {
+      throw new AiClientError('全片修改未返回与当前镜头数量一致的结果。')
+    }
+    return {
+      shots: restorePreview(payload.shots),
+      visualStyle: payload.visualStyle,
+      source: payload.source === 'llm' ? 'llm' : 'mock',
+    }
+  } catch (error) {
+    if (error instanceof AiClientError && error.status && error.status < 500 && error.status !== 404) throw error
+    const fallback = local()
+    return {
+      shots: restorePreview(fallback.shots),
+      visualStyle: fallback.visualStyle,
+      source: 'mock',
+      warning: error instanceof Error ? error.message : '无法连接本地 AI 代理，已回退到本地模拟全片修改。',
     }
   }
 }

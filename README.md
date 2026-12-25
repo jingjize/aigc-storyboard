@@ -36,6 +36,7 @@ npm run dev
 - `POST /api/ai/plan-storyboard`
 - `POST /api/ai/generate-storyboard`
 - `POST /api/ai/refine-shot`
+- `POST /api/ai/refine-storyboard`
 - `POST /api/ai/generate-image`
 - `GET /api/assets/...` / `POST /api/assets`
 
@@ -44,7 +45,7 @@ npm run dev
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`
 - `IMAGE_PROVIDER`（`openai` 或 `wavespeed`） / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL`
 
-新建点子改为两步：第 1 步可上传一张或多张人物参考图并指定角色名，点击角色胶囊把名字插入梗概；也可先写一句话灵感或留空，调用 `POST /api/ai/complete-synopsis` 结合参考图补全故事梗概。已配置真实 LLM 且存在人物参考图时，会把本地 `/api/assets/...` 转成 Base64 data URL，按多模态 `image_url` 发给模型；若模型不支持视觉输入，自动降级为角色设定文本模式并给出轻提示。随后填写镜数与目标时长，调用 `POST /api/ai/plan-storyboard` 获取分镜规划；确认或微调逐镜大纲后，再调用 `POST /api/ai/generate-storyboard` 按选定镜数和总时长生成完整脚本，并使用指定角色名。保存后，上传的人物参考图会绑定到新点子（兼容 `characterRefImage` 主图，并写入 `characterRefs` 多角色卡）。已配置 LLM 则走真实模型；未配置 Key 时，规划与单镜完善返回结构化本地模拟建议。生成后**不会自动全量生图**。已保存镜头可在卡片上使用「AI 修改本镜」，调用 `POST /api/ai/refine-shot` 按指令和范围（全部联动 / 仅改生视频 Prompt / 仅改首帧生图 Prompt）更新当前镜头并保留预览图，也可撤销上次修改。在分镜卡片 16:9 预览框中按需点击「生成分镜图」，生图接口使用当前显示语言的有效提示词。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url` 或 `b64_json`，由服务端拉取/解码后写入 `.storyboard-assets/`，并返回 `/api/assets/...`，避免把高清图塞进 JSON 与 `localStorage`。手动上传或粘贴参考图在开发模式下也会先落盘；静态无后端时继续回退 Base64，保证离线可用。
+新建点子改为两步：第 1 步可上传一张或多张人物参考图并指定角色名，点击角色胶囊把名字插入梗概；也可先写一句话灵感或留空，调用 `POST /api/ai/complete-synopsis` 结合参考图补全故事梗概。已配置真实 LLM 且存在人物参考图时，会把本地 `/api/assets/...` 转成 Base64 data URL，按多模态 `image_url` 发给模型；若模型不支持视觉输入，自动降级为角色设定文本模式并给出轻提示。随后填写镜数与目标时长，调用 `POST /api/ai/plan-storyboard` 获取分镜规划；确认或微调逐镜大纲后，再调用 `POST /api/ai/generate-storyboard` 按选定镜数和总时长生成完整脚本，并使用指定角色名。保存后，上传的人物参考图会绑定到新点子（兼容 `characterRefImage` 主图，并写入 `characterRefs` 多角色卡）。已配置 LLM 则走真实模型；未配置 Key 时，规划与单镜完善返回结构化本地模拟建议。生成后**不会自动全量生图**。已保存镜头可在卡片上使用「AI 修改本镜」，调用 `POST /api/ai/refine-shot` 按指令和范围（全部联动 / 仅改生视频 Prompt / 仅改首帧生图 Prompt）更新当前镜头并保留预览图，也可撤销上次修改。分镜画板顶部还可使用「AI 统一修改全片」，调用 `POST /api/ai/refine-storyboard` 用一条全局指令同步改写全部镜头，并支持整片撤销。在分镜卡片 16:9 预览框中按需点击「生成分镜图」，生图接口使用当前显示语言的有效提示词。预览会区分「AI 生成」与「本地模拟示意」；失败时展示状态码和原因，可重试或改用本地示意。生图接口若返回 `url` 或 `b64_json`，由服务端拉取/解码后写入 `.storyboard-assets/`，并返回 `/api/assets/...`，避免把高清图塞进 JSON 与 `localStorage`。手动上传或粘贴参考图在开发模式下也会先落盘；静态无后端时继续回退 Base64，保证离线可用。
 
 选用 WaveSpeedAI 时，默认 Base URL 为 `https://api.wavespeed.ai/api/v3`。`wavespeed-ai/z-image/turbo` 等模型提交 `{ prompt, size: "1280*720" }` 以适配 16:9 预览框。`bytedance/seedream-v5.5`（以及同类 `bytedance/seedream-v5*`）提交 `{ prompt, aspect_ratio: "16:9", resolution: "1k", output_format: "png" }`，不传 `size`。若当前点子配置了人物/场景/风格参考图且勾选「生图时附带参考图」，或勾选了「参考上一镜」，Seedream 5.5 / 5.0 Pro 会改请求 `POST {baseUrl}/bytedance/seedream-v5.5/edit`（模型已以 `/edit` 结尾则不重复拼接），并把本地 `/api/assets/...` 参考图转成 data URL 放入 `images`，同时显式传 `aspect_ratio: "16:9"`。未配置参考图或未勾选附带时，仍走纯文生图。OpenAI 兼容生图和 `z-image/turbo` 不支持参考图输入，会继续纯文生图并提示切换 Seedream 5.5。提交任务不会自动重试，避免重复计费；结果轮询仅对瞬态网络错误、429 和 5xx 重试，完成后由服务端拉取并写入 `.storyboard-assets/`。WaveSpeedAI 的「测试连通性」只做配置校验和非计费 GET 探测，不会发起真实生图 POST。
 

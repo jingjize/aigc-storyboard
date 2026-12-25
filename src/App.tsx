@@ -3,6 +3,7 @@ import { IdeaSidebar } from './components/IdeaSidebar'
 import { ShotCard } from './components/ShotCard'
 import { ShotLightbox } from './components/ShotLightbox'
 import { ShotSwitcherBar } from './components/ShotSwitcherBar'
+import { StoryboardRefinePanel } from './components/StoryboardRefinePanel'
 import { ReferencePanel } from './components/ReferencePanel'
 import { TimelineView } from './components/TimelineView'
 import { scrollToShot } from './lib/scroll'
@@ -438,6 +439,21 @@ export default function App() {
                       shots: next.shots.map((shot) => applyComposedVideoPrompts(syncShotFromBeats(shot), context)),
                     }
                   })
+                }
+              />
+              <StoryboardRefinePanel
+                key={selected.id}
+                idea={selected}
+                shots={sortedShots}
+                characterLabels={ideaPromptContext(selected).characterLabels}
+                styleLabel={ideaPromptContext(selected).styleLabel}
+                sceneLabel={ideaPromptContext(selected).sceneLabel}
+                onApply={({ shots, visualStyle }) =>
+                  updateIdea(selected.id, (idea) => ({
+                    ...idea,
+                    visualStyle: visualStyle?.trim() || idea.visualStyle,
+                    shots,
+                  }))
                 }
               />
               {(boardMode === 'focus' ? sortedShots.filter((_, index) => index === safeFocusedIndex) : sortedShots).map(

@@ -7,6 +7,7 @@ import {
   handleGenerateStoryboard,
   handlePlanStoryboard,
   handleRefineShot,
+  handleRefineStoryboard,
 } from './handlers'
 
 export function storyboardAiPlugin(): Plugin {
@@ -38,6 +39,10 @@ export function storyboardAiPlugin(): Plugin {
           }
           if (url === '/api/ai/refine-shot') {
             await handleRefineShot(req, res)
+            return
+          }
+          if (url === '/api/ai/refine-storyboard') {
+            await handleRefineStoryboard(req, res)
             return
           }
           if (url === '/api/ai/generate-image') {

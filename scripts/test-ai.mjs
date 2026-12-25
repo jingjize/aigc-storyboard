@@ -646,6 +646,103 @@ try {
   assert(!String(refineFallbackImage.payload.shot.imagePrompt).includes('日系赛璐璐'), 'image scope fallback should drop conflicting cel-shaded style')
   assert(!/--ar\s*16:9/i.test(String(refineFallbackImage.payload.shot.imagePrompt)), 'image scope fallback should drop --ar 16:9')
 
+  const storyboardFallbackShots = [
+    {
+      id: 'story-fallback-1',
+      order: 0,
+      scale: '远景',
+      cameraMove: '固定',
+      durationSec: 6,
+      sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
+      subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+      imagePrompt: '分镜画面，远景，雨夜巷口，日系赛璐璐 --ar 16:9',
+      imagePromptEn: 'cel-shaded rainy alley --ar 16:9',
+      videoPrompt: '推镜，雨夜巷口，日系赛璐璐，24fps',
+      imageUrl: '/api/assets/keep-story-1.png',
+      imageSource: 'ai-gen',
+      imageLabel: 'keep-1',
+    },
+    {
+      id: 'story-fallback-2',
+      order: 1,
+      scale: '中景',
+      cameraMove: '固定',
+      durationSec: 6,
+      sceneDescription: '雨夜书店门口。',
+      subtitle: '2-5s: 女主轻声说“我们先把这一步走完。”，口型与台词同步',
+      imagePrompt: '分镜画面，中景，雨夜书店，日系赛璐璐 --ar 16:9',
+      imagePromptEn: 'cel-shaded bookstore --ar 16:9',
+      videoPrompt: '固定，雨夜书店，日系赛璐璐，24fps',
+      imageUrl: '/api/assets/keep-story-2.png',
+      imageSource: 'upload',
+      usePrevShotRef: true,
+    },
+  ]
+  const storyboardFallback = await jsonFetch('/api/ai/refine-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '所有镜头背景统一换成白天真实公园，去掉日系赛璐璐描述',
+      idea: { title: '雨巷旧信', visualStyle: '日系赛璐璐结合写实', characterLabels: ['女主'], styleLabel: '赛璐璐' },
+      shots: storyboardFallbackShots,
+    }),
+  })
+  assert(storyboardFallback.response.ok, `refine-storyboard fallback failed: ${JSON.stringify(storyboardFallback.payload)}`)
+  assert(storyboardFallback.payload.source === 'mock', 'missing key refine-storyboard should use local mock')
+  assert(storyboardFallback.payload.shots.length === 2, 'fallback storyboard refine should keep shot count')
+  for (const [index, shot] of storyboardFallback.payload.shots.entries()) {
+    const original = storyboardFallbackShots[index]
+    assert(shot.id === original.id, `fallback storyboard refine should keep shot id ${original.id}`)
+    assert(shot.order === original.order, `fallback storyboard refine should keep shot order ${original.order}`)
+    assert(shot.imageUrl === original.imageUrl, `fallback storyboard refine should keep preview image ${original.id}`)
+    assert(String(shot.imagePrompt).includes('公园') || String(shot.sceneDescription).includes('公园'), `fallback storyboard refine should apply park scene: ${shot.imagePrompt}`)
+    assert(!String(shot.imagePrompt).includes('日系赛璐璐'), `fallback storyboard imagePrompt should drop cel-shaded style: ${shot.imagePrompt}`)
+    assert(!String(shot.videoPrompt).includes('日系赛璐璐'), `fallback storyboard videoPrompt should drop cel-shaded style: ${shot.videoPrompt}`)
+    assert(!/--ar\s*16:9/i.test(String(shot.imagePrompt)), 'fallback storyboard imagePrompt should drop --ar 16:9')
+    assertBeatVideoPrompt(shot, `fallback storyboard shot ${index + 1}`)
+  }
+  assert(storyboardFallback.payload.shots[1].usePrevShotRef === true, 'fallback storyboard refine should keep usePrevShotRef')
+
+  const storyboardFallbackVideo = await jsonFetch('/api/ai/refine-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '细化时间段动作',
+      scope: 'video',
+      idea: { title: '雨巷旧信', visualStyle: '水彩绘本', characterLabels: ['女主'] },
+      shots: storyboardFallbackShots.map((shot) => ({
+        ...shot,
+        imagePrompt: `KEEP_STORY_IMAGE_${shot.id}`,
+        imagePromptEn: `KEEP_STORY_IMAGE_EN_${shot.id}`,
+      })),
+    }),
+  })
+  assert(storyboardFallbackVideo.response.ok, `refine-storyboard fallback video failed: ${JSON.stringify(storyboardFallbackVideo.payload)}`)
+  assert(storyboardFallbackVideo.payload.shots[0].imagePrompt === 'KEEP_STORY_IMAGE_story-fallback-1', 'storyboard video scope should keep imagePrompt')
+  assert(storyboardFallbackVideo.payload.shots[1].imagePromptEn === 'KEEP_STORY_IMAGE_EN_story-fallback-2', 'storyboard video scope should keep imagePromptEn')
+  assertBeatVideoPrompt(storyboardFallbackVideo.payload.shots[0], 'fallback storyboard video scope')
+
+  const storyboardFallbackImage = await jsonFetch('/api/ai/refine-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '背景改真实实拍风',
+      scope: 'image',
+      idea: { title: '雨巷旧信', visualStyle: '日系赛璐璐结合写实', characterLabels: ['女主'] },
+      shots: storyboardFallbackShots.map((shot) => ({
+        ...shot,
+        videoPrompt: `KEEP_STORY_VIDEO_${shot.id}`,
+        videoPromptEn: `KEEP_STORY_VIDEO_EN_${shot.id}`,
+        beats: [{ id: `beat-${shot.id}`, startSec: 0, endSec: 6, shotType: '中景', cameraMove: '固定', action: 'KEEP_STORY_BEAT', dialogue: shot.subtitle }],
+      })),
+    }),
+  })
+  assert(storyboardFallbackImage.response.ok, `refine-storyboard fallback image failed: ${JSON.stringify(storyboardFallbackImage.payload)}`)
+  assert(storyboardFallbackImage.payload.shots[0].videoPrompt === 'KEEP_STORY_VIDEO_story-fallback-1', 'storyboard image scope should keep videoPrompt')
+  assert(storyboardFallbackImage.payload.shots[1].beats?.[0]?.action === 'KEEP_STORY_BEAT', 'storyboard image scope should keep beats')
+  assert(String(storyboardFallbackImage.payload.shots[0].imagePrompt).includes('真实手机实拍'), 'storyboard image scope should rewrite imagePrompt')
+  assert(!/--ar\s*16:9/i.test(String(storyboardFallbackImage.payload.shots[0].imagePrompt)), 'storyboard image scope should drop --ar 16:9')
+
   const saved = await jsonFetch('/api/ai/config', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -1120,6 +1217,84 @@ try {
   assert(refineLlmImage.payload.shot.videoPromptEn === 'KEEP_LLM_VIDEO_PROMPT_EN', 'llm image scope should keep original videoPromptEn')
   assert(String(refineLlmImage.payload.shot.imagePrompt).includes('真实手机实拍'), 'llm image scope should update imagePrompt')
   assert(!/--ar\s*16:9/i.test(String(refineLlmImage.payload.shot.imagePrompt)), 'llm image scope should drop --ar 16:9')
+
+  const storyboardLlmShots = plannedStoryboard.payload.shots.slice(0, 2).map((shot, index) => ({
+    ...shot,
+    imageUrl: `/api/assets/keep-llm-${index + 1}.png`,
+    imageSource: 'ai-gen',
+    imageLabel: `keep-llm-${index + 1}`,
+    usePrevShotRef: index === 1,
+    imagePrompt: `${shot.imagePrompt}\n日系赛璐璐 --ar 16:9`,
+    videoPrompt: `${shot.videoPrompt}\n日系赛璐璐`,
+  }))
+  const storyboardLlm = await jsonFetch('/api/ai/refine-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '所有镜头背景统一换成白天真实公园，去掉日系赛璐璐描述',
+      scope: 'all',
+      idea: {
+        title: '雨巷旧信',
+        visualStyle: '日系赛璐璐结合写实',
+        characterLabels: ['女主'],
+        styleLabel: '赛璐璐',
+      },
+      shots: storyboardLlmShots,
+    }),
+  })
+  assert(storyboardLlm.response.ok, `refine-storyboard llm failed: ${JSON.stringify(storyboardLlm.payload)}`)
+  assert(storyboardLlm.payload.source === 'llm', 'configured refine-storyboard should use llm')
+  assert(storyboardLlm.payload.shots.length === storyboardLlmShots.length, 'llm storyboard refine should keep shot count')
+  for (const [index, shot] of storyboardLlm.payload.shots.entries()) {
+    const original = storyboardLlmShots[index]
+    assert(shot.id === original.id, `llm storyboard refine should keep shot id ${original.id}`)
+    assert(shot.order === original.order, `llm storyboard refine should keep shot order ${original.order}`)
+    assert(shot.imageUrl === original.imageUrl, `llm storyboard refine should keep preview image ${original.id}`)
+    assert(String(shot.videoPrompt).includes('按全片指令重写细节'), `llm storyboard should keep custom videoPrompt: ${shot.videoPrompt}`)
+    assert(String(shot.videoPrompt).includes('公园') || String(shot.imagePrompt).includes('公园'), `llm storyboard should apply park scene: ${shot.videoPrompt}`)
+    assert(!String(shot.imagePrompt).includes('日系赛璐璐'), `llm storyboard imagePrompt should drop cel-shaded style: ${shot.imagePrompt}`)
+    assert(!String(shot.videoPrompt).includes('日系赛璐璐'), `llm storyboard videoPrompt should drop cel-shaded style: ${shot.videoPrompt}`)
+    assert(!/--ar\s*16:9/i.test(String(shot.imagePrompt)), 'llm storyboard imagePrompt should drop --ar 16:9')
+    assertBeatVideoPrompt(shot, `llm storyboard shot ${index + 1}`)
+  }
+  assert(storyboardLlm.payload.shots[1].usePrevShotRef === true, 'llm storyboard refine should keep usePrevShotRef')
+
+  const storyboardLlmVideo = await jsonFetch('/api/ai/refine-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '细化时间段动作',
+      scope: 'video',
+      idea: { title: '雨巷旧信', visualStyle: '水彩绘本', characterLabels: ['女主'] },
+      shots: storyboardLlmShots.map((shot) => ({
+        ...shot,
+        imagePrompt: `KEEP_LLM_STORY_IMAGE_${shot.id}`,
+        imagePromptEn: `KEEP_LLM_STORY_IMAGE_EN_${shot.id}`,
+      })),
+    }),
+  })
+  assert(storyboardLlmVideo.response.ok, `refine-storyboard llm video failed: ${JSON.stringify(storyboardLlmVideo.payload)}`)
+  assert(storyboardLlmVideo.payload.shots[0].imagePrompt === `KEEP_LLM_STORY_IMAGE_${storyboardLlmShots[0].id}`, 'llm storyboard video scope should keep imagePrompt')
+  assert(String(storyboardLlmVideo.payload.shots[0].videoPrompt).includes('按全片指令重写细节'), 'llm storyboard video scope should keep custom videoPrompt')
+
+  const storyboardLlmImage = await jsonFetch('/api/ai/refine-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '背景改真实实拍风',
+      scope: 'image',
+      idea: { title: '雨巷旧信', visualStyle: '日系赛璐璐结合写实', characterLabels: ['女主'] },
+      shots: storyboardLlmShots.map((shot) => ({
+        ...shot,
+        videoPrompt: `KEEP_LLM_STORY_VIDEO_${shot.id}`,
+        videoPromptEn: `KEEP_LLM_STORY_VIDEO_EN_${shot.id}`,
+      })),
+    }),
+  })
+  assert(storyboardLlmImage.response.ok, `refine-storyboard llm image failed: ${JSON.stringify(storyboardLlmImage.payload)}`)
+  assert(storyboardLlmImage.payload.shots[0].videoPrompt === `KEEP_LLM_STORY_VIDEO_${storyboardLlmShots[0].id}`, 'llm storyboard image scope should keep videoPrompt')
+  assert(String(storyboardLlmImage.payload.shots[0].imagePrompt).includes('真实手机实拍') || String(storyboardLlmImage.payload.shots[0].imagePrompt).includes('公园') || String(storyboardLlmImage.payload.shots[0].imagePrompt).includes('实拍'), 'llm storyboard image scope should update imagePrompt')
+  assert(!/--ar\s*16:9/i.test(String(storyboardLlmImage.payload.shots[0].imagePrompt)), 'llm storyboard image scope should drop --ar 16:9')
 
   const refineScene = await jsonFetch('/api/ai/refine-shot', {
     method: 'POST',

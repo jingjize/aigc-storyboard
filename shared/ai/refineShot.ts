@@ -33,13 +33,26 @@ export interface RefineShotInput {
 }
 
 const STYLE_CONFLICT_MARKERS = [
+  '日系赛璐璐 · 霓虹雨雾 · 电影级景深',
+  '日系赛璐璐结合写实',
   '日系赛璐璐结合',
   '日系赛璐璐',
+  '霓虹雨雾',
   '赛璐璐结合',
   '赛璐璐',
   'anime cel-shaded',
   'cel-shaded',
   '二次元画风',
+]
+
+const SCENE_CONFLICT_MARKERS = [
+  '暴雨中的未来都市天台',
+  '雨夜巷口',
+  '雨夜天台',
+  '雨夜',
+  '暴雨',
+  '雨幕',
+  '夜雨',
 ]
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -89,20 +102,40 @@ function instructionWantsLiveAction(instruction: string): boolean {
   return /实拍|写实|手机实拍|真实手机|live[- ]?action|photoreal/i.test(instruction)
 }
 
+export function instructionWantsParkDay(instruction: string): boolean {
+  return /公园/.test(instruction) && /白天|真实|换|改|统一|背景/.test(instruction)
+}
+
+export function instructionWantsDropCelStyle(instruction: string): boolean {
+  return /去掉.*(?:日系)?赛璐璐|去掉.*二次元|去二次元画风|去掉日系/.test(instruction)
+}
+
 export function replaceConflictingStyle(text: string, instruction: string): string {
   let next = text
-  if (!instructionWantsLiveAction(instruction)) return stripAspectCliFlags(next)
-  for (const marker of STYLE_CONFLICT_MARKERS) {
-    next = next.replaceAll(marker, '')
+  const liveAction = instructionWantsLiveAction(instruction)
+  const parkDay = instructionWantsParkDay(instruction)
+  const dropCel = instructionWantsDropCelStyle(instruction) || liveAction || parkDay
+  if (!liveAction && !parkDay && !dropCel) return stripAspectCliFlags(next)
+  if (dropCel) {
+    for (const marker of STYLE_CONFLICT_MARKERS) {
+      next = next.replaceAll(marker, '')
+    }
+  }
+  if (parkDay) {
+    for (const marker of SCENE_CONFLICT_MARKERS) {
+      next = next.replaceAll(marker, '')
+    }
   }
   next = next.replace(/[，,]{2,}/g, '，').replace(/（\s*）/g, '').replace(/\(\s*\)/g, '')
-  if (!/实拍|写实|live[- ]?action|photoreal/i.test(next)) {
+  if (parkDay && !/公园/.test(next)) {
+    next = `${next.replace(/[。．.]$/, '')}。背景统一换成白天真实公园`
+  } else if (liveAction && !/实拍|写实|live[- ]?action|photoreal/i.test(next)) {
     next = `${next.replace(/[。．.]$/, '')}。背景改为真实手机实拍写实风，角色保留二次元破次元同框`
   }
   return stripAspectCliFlags(next)
 }
 
-function keepPreviewFields(next: Shot, current: Shot): Shot {
+export function keepPreviewFields(next: Shot, current: Shot): Shot {
   return {
     ...next,
     id: current.id,

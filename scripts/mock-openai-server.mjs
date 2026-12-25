@@ -376,6 +376,61 @@ function refinePayload(fenced, userText) {
   return fenced ? `当然可以，下面是修改结果：\n\`\`\`json\n${json}\n\`\`\`\n` : json
 }
 
+function refineStoryboardPayload(fenced, userText) {
+  const instructionMatch = userText.match(/修改指令：([^"\\]+)/)
+  const instruction = instructionMatch?.[1]?.trim() || '统一修改全片'
+  const scopeMatch = userText.match(/修改范围 \/ scope：(\w+)/)
+  const scope = scopeMatch?.[1] === 'video' || scopeMatch?.[1] === 'image' ? scopeMatch[1] : 'all'
+  const countMatch = userText.match(/当前镜头数量：(\d+)/)
+  const shotCount = Math.max(1, Number(countMatch?.[1] || 1))
+  const park = /公园|白天/.test(instruction)
+  const liveAction = /实拍|写实/.test(instruction)
+  const shots = Array.from({ length: shotCount }, (_, index) => {
+    const durationMatch = userText.match(new RegExp(`#${index} durationSec=(\\d+)`))
+    const durationSec = Math.max(1, Number(durationMatch?.[1] || 6))
+    const dialogue = /台词|对白|润色|压短/.test(instruction)
+      ? '女主轻声说“今晚的风，好像把旧信又吹回来了。”，语气更清楚，口型与台词同步'
+      : '女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步'
+    const scene = park
+      ? `白天真实公园，阳光穿过树叶，第 ${index + 1} 镜角色沿步道推进。`
+      : liveAction
+        ? `真实手机实拍写实风背景，第 ${index + 1} 镜角色继续当前动作。`
+        : `第 ${index + 1} 镜按全片指令继续推进画面。（按指令调整：${instruction}）`
+    const cameraMove = /运镜|电影|紧凑/.test(instruction) ? '跟镜' : '推镜'
+    const beats = buildBeats(durationSec, '远景', cameraMove, scene, dialogue)
+    const styleNote = park ? '白天真实公园实拍背景' : liveAction ? '背景为真实手机实拍写实风' : '电影感构图'
+    const customVideo = [`按全片指令重写细节：${instruction}`, timedVideoPrompt(durationSec, '远景', cameraMove, scene, dialogue, '公园远处鸟鸣与脚步声')].join('\n')
+    const customVideoEn = [
+      `rewritten per storyboard instruction: ${instruction}`,
+      timedVideoPromptEn(durationSec, '远景', cameraMove, scene, 'the heroine softly says the confirmed line, lip sync with the spoken line', 'distant birds and footsteps'),
+    ].join('\n')
+    const imagePrompt = `首帧静帧，远景，${scene}，${styleNote}。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`
+    const imagePromptEn = `static first frame, ${scene}, ${park || liveAction ? 'photoreal daytime park background' : 'cinematic lighting'}. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`
+    return {
+      shotType: '远景',
+      cameraMove,
+      durationSec,
+      visual: scene,
+      dialogue,
+      audio: park ? '公园远处鸟鸣与脚步声' : '远处环境底噪与衣料摩擦声',
+      beats,
+      imagePrompt: scope === 'video' ? 'KEEP_ORIGINAL_IMAGE_PROMPT' : imagePrompt,
+      videoPrompt: scope === 'image' ? 'KEEP_ORIGINAL_VIDEO_PROMPT' : customVideo,
+      imagePromptEn: scope === 'video' ? 'KEEP_ORIGINAL_IMAGE_PROMPT_EN' : imagePromptEn,
+      videoPromptEn: scope === 'image' ? 'KEEP_ORIGINAL_VIDEO_PROMPT_EN' : customVideoEn,
+    }
+  })
+  const json = JSON.stringify(
+    {
+      visualStyle: park ? '白天真实公园' : liveAction ? '真实实拍背景' : undefined,
+      shots,
+    },
+    null,
+    2,
+  )
+  return fenced ? `当然可以，下面是全片修改结果：\n\`\`\`json\n${json}\n\`\`\`\n` : json
+}
+
 function requestPath(url) {
   return (url || '').split('?')[0].replace(/^\/v1/, '')
 }
@@ -428,21 +483,25 @@ const server = createServer(async (req, res) => {
       return
     }
     const userText = JSON.stringify(body.messages || [])
+    const lastUser = Array.isArray(body.messages) ? body.messages[body.messages.length - 1] : null
+    const lastUserText = typeof lastUser?.content === 'string' ? lastUser.content.trim() : ''
     if (model.includes('novision') && userText.includes('image_url')) {
       send(res, 400, { error: { message: 'this model does not support image_url / vision input' } })
       return
     }
     const fenced = model.includes('fence') || userText.includes('fence')
     const content = withCharacterName(
-      userText.includes('ping')
+      lastUserText === 'ping'
         ? 'ok'
         : userText.includes('complete-synopsis')
           ? synopsisPayload(fenced, userText)
           : userText.includes('plan-storyboard')
             ? planPayload(fenced, userText)
-            : userText.includes('refine-shot')
-              ? refinePayload(fenced, userText)
-              : storyboardPayload(fenced, userText),
+            : userText.includes('refine-storyboard')
+              ? refineStoryboardPayload(fenced, userText)
+              : userText.includes('refine-shot')
+                ? refinePayload(fenced, userText)
+                : storyboardPayload(fenced, userText),
       userText,
     )
     send(res, 200, {

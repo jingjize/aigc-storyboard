@@ -18,6 +18,7 @@ import {
 } from './completeSynopsis'
 import { buildPlanStoryboardMessages, buildLocalStoryboardPlan, parseStoryboardPlan } from './planStoryboard'
 import { applyLocalShotRefine, buildRefineShotMessages, normalizeRefineScope, parseRefinedShot, summarizeShot } from './refineShot'
+import { applyLocalStoryboardRefine, buildRefineStoryboardMessages, parseRefinedStoryboard } from './refineStoryboard'
 import { buildStoryboardMessages } from './storyboardPrompt'
 import { MAX_REFERENCE_IMAGES, type AiConfigUpdate, type AiProviderKind } from './types'
 import {
@@ -485,6 +486,58 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
     }
     const content = await createChatCompletion(runtime.llm, buildRefineShotMessages(input))
     sendJson(res, 200, { source: 'llm', shot: parseRefinedShot(content, shot, idea, instruction, input.scope) })
+  } catch (error) {
+    const payload = asErrorPayload(error)
+    sendJson(res, payload.status, payload.body)
+  }
+}
+
+export async function handleRefineStoryboard(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method Not Allowed' })
+    return
+  }
+
+  try {
+    const body = (await parseJsonBody(req)) as {
+      instruction?: string
+      scope?: unknown
+      shots?: unknown
+      idea?: {
+        title?: string
+        visualStyle?: string
+        characterLabels?: string[]
+        styleLabel?: string
+        sceneLabel?: string
+      }
+    }
+    const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : ''
+    const shots = Array.isArray(body.shots) ? body.shots.map((item) => asShot(item)).filter((item): item is Shot => Boolean(item)) : []
+    if (!instruction) {
+      sendJson(res, 400, { error: '统一修改全片需要提供修改指令。' })
+      return
+    }
+    if (!shots.length) {
+      sendJson(res, 400, { error: '统一修改全片需要提供当前全部镜头。' })
+      return
+    }
+    const idea = {
+      title: typeof body.idea?.title === 'string' && body.idea.title.trim() ? body.idea.title.trim() : '未命名点子',
+      visualStyle: typeof body.idea?.visualStyle === 'string' && body.idea.visualStyle.trim() ? body.idea.visualStyle.trim() : '电影感写实',
+      characterLabels: Array.isArray(body.idea?.characterLabels)
+        ? body.idea.characterLabels.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        : [],
+      styleLabel: typeof body.idea?.styleLabel === 'string' ? body.idea.styleLabel : undefined,
+      sceneLabel: typeof body.idea?.sceneLabel === 'string' ? body.idea.sceneLabel : undefined,
+    }
+    const input = { idea, shots, instruction, scope: normalizeRefineScope(body.scope) }
+    const runtime = readAiRuntimeConfig()
+    if (!isEndpointConfigured(runtime.llm)) {
+      sendJson(res, 200, { source: 'mock', ...applyLocalStoryboardRefine(input) })
+      return
+    }
+    const content = await createChatCompletion(runtime.llm, buildRefineStoryboardMessages(input))
+    sendJson(res, 200, { source: 'llm', ...parseRefinedStoryboard(content, shots, idea, instruction, input.scope) })
   } catch (error) {
     const payload = asErrorPayload(error)
     sendJson(res, payload.status, payload.body)
