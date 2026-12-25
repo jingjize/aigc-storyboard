@@ -449,6 +449,76 @@ try {
   assert(String(refineFallback.payload.shot.imagePromptEn || '').includes('character reference'), 'refine fallback missing imagePromptEn')
   assertBeatVideoPrompt(refineFallback.payload.shot, 'refine fallback')
   assert(/[“"].+[”"]/.test(String(refineFallback.payload.shot.subtitle)), 'refine fallback should keep precise dialogue')
+  assert(String(refineFallback.payload.shot.imagePrompt) !== '分镜画面，远景，雨夜巷口 --ar 16:9', 'refine fallback should update imagePrompt')
+  assert(!/--ar\s*16:9/i.test(String(refineFallback.payload.shot.imagePrompt)), 'refine fallback imagePrompt should drop --ar 16:9')
+  assert(String(refineFallback.payload.shot.videoPrompt).includes('AI 细化') || String(refineFallback.payload.shot.videoPrompt).includes('纸灯笼'), 'refine fallback should update videoPrompt')
+
+  const refineFallbackVideo = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '细化时间段动作',
+      scope: 'video',
+      idea: { title: '雨巷旧信', visualStyle: '水彩绘本', characterLabels: ['女主'], styleLabel: '水彩夜景' },
+      shot: {
+        id: 'shot-fallback-video',
+        order: 1,
+        scale: '远景',
+        cameraMove: '固定',
+        durationSec: 6,
+        sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
+        subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+        imagePrompt: 'KEEP_IMAGE_PROMPT_VIDEO_SCOPE --ar 16:9',
+        imagePromptEn: 'KEEP_IMAGE_PROMPT_EN_VIDEO_SCOPE',
+        videoPrompt: '推镜，雨夜巷口，24fps',
+        imageUrl: '/api/assets/keep-me.png',
+        imageSource: 'ai-gen',
+        imageLabel: 'keep-label',
+        usePrevShotRef: true,
+      },
+    }),
+  })
+  assert(refineFallbackVideo.response.ok, `refine fallback video scope failed: ${JSON.stringify(refineFallbackVideo.payload)}`)
+  assert(refineFallbackVideo.payload.shot.imagePrompt === 'KEEP_IMAGE_PROMPT_VIDEO_SCOPE --ar 16:9', 'video scope should keep original imagePrompt')
+  assert(refineFallbackVideo.payload.shot.imagePromptEn === 'KEEP_IMAGE_PROMPT_EN_VIDEO_SCOPE', 'video scope should keep original imagePromptEn')
+  assert(refineFallbackVideo.payload.shot.id === 'shot-fallback-video', 'video scope should keep shot id')
+  assert(refineFallbackVideo.payload.shot.order === 1, 'video scope should keep shot order')
+  assert(refineFallbackVideo.payload.shot.imageUrl === '/api/assets/keep-me.png', 'video scope should keep preview image')
+  assert(refineFallbackVideo.payload.shot.usePrevShotRef === true, 'video scope should keep usePrevShotRef')
+  assertBeatVideoPrompt(refineFallbackVideo.payload.shot, 'refine fallback video scope')
+
+  const refineFallbackImage = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '背景改真实实拍风',
+      scope: 'image',
+      idea: { title: '雨巷旧信', visualStyle: '日系赛璐璐结合写实', characterLabels: ['女主'], styleLabel: '赛璐璐' },
+      shot: {
+        id: 'shot-fallback-image',
+        order: 2,
+        scale: '中景',
+        cameraMove: '固定',
+        durationSec: 6,
+        sceneDescription: '雨夜巷口，纸灯笼在风里轻轻晃动。',
+        subtitle: '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步',
+        imagePrompt: '分镜画面，中景，日系赛璐璐结合写实 --ar 16:9',
+        imagePromptEn: 'cel-shaded alley --ar 16:9',
+        videoPrompt: 'KEEP_VIDEO_PROMPT_IMAGE_SCOPE',
+        videoPromptEn: 'KEEP_VIDEO_PROMPT_EN_IMAGE_SCOPE',
+        beats: [
+          { id: 'beat-keep', startSec: 0, endSec: 6, shotType: '中景', cameraMove: '固定', action: 'KEEP_BEAT_ACTION', dialogue: '女主轻声说“今晚的风，好像把旧信又吹回来了。”' },
+        ],
+      },
+    }),
+  })
+  assert(refineFallbackImage.response.ok, `refine fallback image scope failed: ${JSON.stringify(refineFallbackImage.payload)}`)
+  assert(refineFallbackImage.payload.shot.videoPrompt === 'KEEP_VIDEO_PROMPT_IMAGE_SCOPE', 'image scope should keep original videoPrompt')
+  assert(refineFallbackImage.payload.shot.videoPromptEn === 'KEEP_VIDEO_PROMPT_EN_IMAGE_SCOPE', 'image scope should keep original videoPromptEn')
+  assert(refineFallbackImage.payload.shot.beats?.[0]?.action === 'KEEP_BEAT_ACTION', 'image scope should keep original beats')
+  assert(String(refineFallbackImage.payload.shot.imagePrompt).includes('真实手机实拍'), 'image scope fallback should rewrite imagePrompt for live-action instruction')
+  assert(!String(refineFallbackImage.payload.shot.imagePrompt).includes('日系赛璐璐'), 'image scope fallback should drop conflicting cel-shaded style')
+  assert(!/--ar\s*16:9/i.test(String(refineFallbackImage.payload.shot.imagePrompt)), 'image scope fallback should drop --ar 16:9')
 
   const saved = await jsonFetch('/api/ai/config', {
     method: 'PUT',
@@ -765,6 +835,75 @@ try {
   assert(String(refineLlm.payload.shot.imagePromptEn || '').includes('character reference'), 'refine llm missing imagePromptEn')
   assertBeatVideoPrompt(refineLlm.payload.shot, 'refine llm')
   assert(/[“"].+[”"]/.test(String(refineLlm.payload.shot.subtitle)), 'refine llm should keep precise dialogue')
+  assert(String(refineLlm.payload.shot.videoPrompt).includes('按指令重写细节：增强电影运镜'), 'refine llm should keep custom videoPrompt details')
+  assert(!/--ar\s*16:9/i.test(String(refineLlm.payload.shot.imagePrompt)), 'refine llm imagePrompt should drop --ar 16:9')
+
+  const refineLlmStyle = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '背景改成真实手机实拍写实风，角色保留二次元破次元同框',
+      scope: 'all',
+      idea: {
+        title: '雨巷旧信',
+        visualStyle: '日系赛璐璐结合写实',
+        characterLabels: ['女主'],
+        styleLabel: '赛璐璐',
+      },
+      shot: {
+        ...plannedStoryboard.payload.shots[0],
+        imagePrompt: '分镜画面，远景，日系赛璐璐结合写实 --ar 16:9',
+        videoPrompt: `${plannedStoryboard.payload.shots[0].videoPrompt}\n日系赛璐璐结合`,
+      },
+    }),
+  })
+  assert(refineLlmStyle.response.ok, `refine llm style failed: ${JSON.stringify(refineLlmStyle.payload)}`)
+  assert(String(refineLlmStyle.payload.shot.videoPrompt).includes('按指令重写细节'), 'style refine should keep LLM videoPrompt rewrite')
+  assert(String(refineLlmStyle.payload.shot.videoPrompt).includes('真实手机实拍') || String(refineLlmStyle.payload.shot.imagePrompt).includes('真实手机实拍'), 'style refine should apply live-action wording')
+  assert(!String(refineLlmStyle.payload.shot.imagePrompt).includes('日系赛璐璐'), 'style refine should remove conflicting cel-shaded imagePrompt')
+  assert(!String(refineLlmStyle.payload.shot.videoPrompt).includes('日系赛璐璐'), 'style refine should remove conflicting cel-shaded videoPrompt')
+  assert(!/--ar\s*16:9/i.test(String(refineLlmStyle.payload.shot.imagePrompt)), 'style refine imagePrompt should drop --ar 16:9')
+  assert(refineLlmStyle.payload.shot.id === plannedStoryboard.payload.shots[0].id, 'style refine should keep shot id')
+
+  const refineLlmVideo = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '细化时间段动作',
+      scope: 'video',
+      idea: { title: '雨巷旧信', visualStyle: '水彩绘本', characterLabels: ['女主'], styleLabel: '水彩夜景' },
+      shot: {
+        ...plannedStoryboard.payload.shots[0],
+        imagePrompt: 'KEEP_LLM_IMAGE_PROMPT',
+        imagePromptEn: 'KEEP_LLM_IMAGE_PROMPT_EN',
+      },
+    }),
+  })
+  assert(refineLlmVideo.response.ok, `refine llm video scope failed: ${JSON.stringify(refineLlmVideo.payload)}`)
+  assert(refineLlmVideo.payload.shot.imagePrompt === 'KEEP_LLM_IMAGE_PROMPT', 'llm video scope should keep original imagePrompt')
+  assert(refineLlmVideo.payload.shot.imagePromptEn === 'KEEP_LLM_IMAGE_PROMPT_EN', 'llm video scope should keep original imagePromptEn')
+  assert(String(refineLlmVideo.payload.shot.videoPrompt).includes('按指令重写细节：细化时间段动作'), 'llm video scope should keep custom videoPrompt')
+
+  const refineLlmImage = await jsonFetch('/api/ai/refine-shot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction: '背景改真实实拍风',
+      scope: 'image',
+      idea: { title: '雨巷旧信', visualStyle: '日系赛璐璐结合写实', characterLabels: ['女主'], styleLabel: '赛璐璐' },
+      shot: {
+        ...plannedStoryboard.payload.shots[0],
+        videoPrompt: 'KEEP_LLM_VIDEO_PROMPT',
+        videoPromptEn: 'KEEP_LLM_VIDEO_PROMPT_EN',
+        imagePrompt: '分镜画面，远景，日系赛璐璐结合写实 --ar 16:9',
+      },
+    }),
+  })
+  assert(refineLlmImage.response.ok, `refine llm image scope failed: ${JSON.stringify(refineLlmImage.payload)}`)
+  assert(refineLlmImage.payload.shot.videoPrompt === 'KEEP_LLM_VIDEO_PROMPT', 'llm image scope should keep original videoPrompt')
+  assert(refineLlmImage.payload.shot.videoPromptEn === 'KEEP_LLM_VIDEO_PROMPT_EN', 'llm image scope should keep original videoPromptEn')
+  assert(String(refineLlmImage.payload.shot.imagePrompt).includes('真实手机实拍'), 'llm image scope should update imagePrompt')
+  assert(!/--ar\s*16:9/i.test(String(refineLlmImage.payload.shot.imagePrompt)), 'llm image scope should drop --ar 16:9')
 
   const refineScene = await jsonFetch('/api/ai/refine-shot', {
     method: 'POST',
@@ -1158,6 +1297,8 @@ try {
   })
   assert(refineFallbackAgain.response.ok && refineFallbackAgain.payload.source === 'mock', 'cleared key refine should fall back to mock')
   assert(String(refineFallbackAgain.payload.shot.subtitle).includes('语气更清楚'), 'cleared key refine should polish dialogue')
+  assert(String(refineFallbackAgain.payload.shot.imagePrompt) !== '分镜画面，中景，书店门口 --ar 16:9', 'cleared key refine should update imagePrompt')
+  assert(!/--ar\s*16:9/i.test(String(refineFallbackAgain.payload.shot.imagePrompt)), 'cleared key refine imagePrompt should drop --ar 16:9')
 
   const uploaded = await jsonFetch('/api/assets', {
     method: 'POST',

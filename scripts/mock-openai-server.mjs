@@ -300,15 +300,31 @@ function planPayload(fenced, userText) {
 function refinePayload(fenced, userText) {
   const instructionMatch = userText.match(/修改指令：([^"\\]+)/)
   const instruction = instructionMatch?.[1]?.trim() || '细化动作'
+  const scopeMatch = userText.match(/修改范围 \/ scope：(\w+)/)
+  const scope = scopeMatch?.[1] === 'video' || scopeMatch?.[1] === 'image' ? scopeMatch[1] : 'all'
   const durationSec = pickNumber(userText, [/durationSec\\?"?\s*:\s*(\d+)/], 6)
+  const liveAction = /实拍|写实/.test(instruction)
   const cameraMove = /运镜|电影/.test(instruction) ? '跟镜' : '推镜'
-  const scene = /细化|动作/.test(instruction)
-    ? '雨夜巷口，纸灯笼在风里轻轻晃动。（AI 细化）'
-    : `雨夜巷口，纸灯笼在风里轻轻晃动。（按指令调整：${instruction}）`
+  const scene = liveAction
+    ? '雨夜巷口，真实手机实拍写实风背景，二次元角色破次元同框，纸灯笼在风里轻轻晃动。'
+    : /细化|动作/.test(instruction)
+      ? '雨夜巷口，纸灯笼在风里轻轻晃动。（AI 细化）'
+      : `雨夜巷口，纸灯笼在风里轻轻晃动。（按指令调整：${instruction}）`
   const dialogue = /台词|对白|润色/.test(instruction)
     ? '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，语气更清楚，口型与台词同步'
     : '2-5s: 女主轻声说“今晚的风，好像把旧信又吹回来了。”，口型与台词同步'
   const beats = buildBeats(durationSec, '远景', cameraMove, scene, dialogue)
+  const styleNote = liveAction ? '背景为真实手机实拍写实风，角色保留二次元破次元同框' : '电影感构图'
+  const customVideo = [
+    `按指令重写细节：${instruction}`,
+    timedVideoPrompt(durationSec, '远景', cameraMove, scene, dialogue, '远处雨声与巷口风声'),
+  ].join('\n')
+  const customVideoEn = [
+    `rewritten per instruction: ${instruction}`,
+    timedVideoPromptEn(durationSec, '远景', cameraMove, scene, 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line', '远处雨声与巷口风声'),
+  ].join('\n')
+  const imagePrompt = `首帧静帧，远景，雨夜巷口纸灯笼，${styleNote}。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`
+  const imagePromptEn = `static first frame, rainy alley at night, paper lantern, ${liveAction ? 'photoreal smartphone live-action background, anime character composited in the same frame' : 'cinematic lighting'}. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`
   const json = JSON.stringify(
     {
       shotType: '远景',
@@ -318,15 +334,15 @@ function refinePayload(fenced, userText) {
       dialogue,
       audio: '远处雨声与巷口风声',
       beats,
-      imagePrompt: `分镜画面，远景，${scene}，电影感构图 --ar 16:9。人物外观严格参考人物参考图，保持角色外形前后一致，画面风格与色调严格参考画风参考图`,
-      videoPrompt: timedVideoPrompt(durationSec, '远景', cameraMove, scene, dialogue, '远处雨声与巷口风声'),
-      imagePromptEn: `rainy alley at night, paper lantern, cinematic wide shot --ar 16:9. character appearance strictly follows the character reference image and stays consistent; visual style and color tone strictly follow the style reference image`,
-      videoPromptEn: timedVideoPromptEn(durationSec, '远景', cameraMove, scene, 'the heroine softly says “今晚的风，好像把旧信又吹回来了。”, lip sync with the spoken line', '远处雨声与巷口风声'),
+      imagePrompt: scope === 'video' ? 'KEEP_ORIGINAL_IMAGE_PROMPT' : imagePrompt,
+      videoPrompt: scope === 'image' ? 'KEEP_ORIGINAL_VIDEO_PROMPT' : customVideo,
+      imagePromptEn: scope === 'video' ? 'KEEP_ORIGINAL_IMAGE_PROMPT_EN' : imagePromptEn,
+      videoPromptEn: scope === 'image' ? 'KEEP_ORIGINAL_VIDEO_PROMPT_EN' : customVideoEn,
     },
     null,
     2,
   )
-  return fenced ? `当然可以，下面是完善结果：\n\`\`\`json\n${json}\n\`\`\`\n` : json
+  return fenced ? `当然可以，下面是修改结果：\n\`\`\`json\n${json}\n\`\`\`\n` : json
 }
 
 function requestPath(url) {

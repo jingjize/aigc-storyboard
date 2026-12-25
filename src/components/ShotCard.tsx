@@ -21,7 +21,21 @@ import type { GenerateImageReference } from '../lib/aiClient'
 import type { Shot, ShotBeat, TemplatePreviewTint } from '../types/storyboard'
 import { ShotPreview } from './ShotPreview'
 
-const REFINE_PRESETS = ['细化时间段动作', '增强电影运镜', '润色人物台词', '强化参考图一致性']
+const REFINE_PRESETS = ['背景改真实实拍风', '细化时间段动作', '增强电影运镜', '润色人物台词', '强化参考图一致性']
+
+const REFINE_SCOPES = [
+  { id: 'all', label: '全部联动（脚本+视频+生图）' },
+  { id: 'video', label: '仅改生视频 Prompt' },
+  { id: 'image', label: '仅改首帧生图 Prompt' },
+] as const
+
+type RefineScope = (typeof REFINE_SCOPES)[number]['id']
+
+function refineUpdatedSummary(scope: RefineScope): string {
+  if (scope === 'video') return '已按指令更新：时间段节拍、AI 生视频 Prompt'
+  if (scope === 'image') return '已按指令更新：首帧生图 Prompt'
+  return '已按指令更新：分镜脚本、AI 生视频 Prompt、首帧生图 Prompt'
+}
 
 interface ShotCardProps {
   shot: Shot
@@ -118,10 +132,13 @@ export function ShotCard({
 }: ShotCardProps) {
   const [refineOpen, setRefineOpen] = useState(false)
   const [instruction, setInstruction] = useState('')
+  const [refineScope, setRefineScope] = useState<RefineScope>('all')
   const [refining, setRefining] = useState(false)
   const [refineError, setRefineError] = useState<string | null>(null)
+  const [refineSummary, setRefineSummary] = useState<string | null>(null)
   const [previousShot, setPreviousShot] = useState<Shot | null>(null)
   const [auxOpen, setAuxOpen] = useState(false)
+  const [auxHighlight, setAuxHighlight] = useState(false)
   const [promptExpanded, setPromptExpanded] = useState(false)
   const beats = useMemo(() => deriveBeatsFromShot(shot), [shot])
   const badges = summarizeBeatBadges(beats)
@@ -157,6 +174,7 @@ export function ShotCard({
     }
     setRefining(true)
     setRefineError(null)
+    setRefineSummary(null)
     try {
       const snapshot = shot
       const result = await refineShotWithFallback({
@@ -171,12 +189,18 @@ export function ShotCard({
         },
         shot,
         instruction: text,
+        scope: refineScope,
       })
       setPreviousShot(snapshot)
       onChange(result.shot)
       setInstruction(text)
+      setRefineSummary(refineUpdatedSummary(refineScope))
+      if (refineScope === 'all' || refineScope === 'image') {
+        setAuxOpen(true)
+        setAuxHighlight(true)
+      }
     } catch (error) {
-      setRefineError(error instanceof Error ? error.message : '本镜完善失败')
+      setRefineError(error instanceof Error ? error.message : '本镜修改失败')
     } finally {
       setRefining(false)
     }
@@ -210,6 +234,13 @@ export function ShotCard({
             className="border border-line px-2 py-1 text-xs text-accent hover:border-accent disabled:opacity-30"
           >
             下一镜
+          </button>
+          <button
+            type="button"
+            onClick={() => setRefineOpen((open) => !open)}
+            className="border border-accent bg-accent px-2 py-1 text-xs font-medium text-[#fff8ef] hover:bg-accent-dim"
+          >
+            AI 修改本镜
           </button>
         </div>
         <div className="flex items-center gap-1">
@@ -262,8 +293,29 @@ export function ShotCard({
       </div>
 
       {refineOpen && (
-        <div className="mb-4 border border-line bg-[#fffaf2] p-3">
-          <p className="text-xs text-muted">写下修改指令，只更新当前镜头并自动保存，预览图会保留。</p>
+        <div className="mb-4 border border-accent/40 bg-[#fffaf2] p-3">
+          <p className="text-xs text-ink">
+            输入修改要求，AI 会按你的指令重写本镜脚本（含生视频 Prompt 与首帧生图 Prompt），已有预览图会保留
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="修改范围">
+            {REFINE_SCOPES.map((scope) => (
+              <button
+                key={scope.id}
+                type="button"
+                role="radio"
+                aria-checked={refineScope === scope.id}
+                disabled={refining}
+                onClick={() => setRefineScope(scope.id)}
+                className={`rounded-full border px-2.5 py-1 text-[10px] ${
+                  refineScope === scope.id
+                    ? 'border-accent bg-accent text-[#fff8ef]'
+                    : 'border-line bg-surface text-ink hover:border-accent'
+                } disabled:opacity-50`}
+              >
+                {scope.label}
+              </button>
+            ))}
+          </div>
           <div className="mt-2 flex flex-wrap gap-2">
             {REFINE_PRESETS.map((preset) => (
               <button
@@ -281,35 +333,51 @@ export function ShotCard({
             ))}
           </div>
           <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-            <input
+            <textarea
+              rows={3}
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
-              placeholder="例如：把动作拆得更细，并保留原台词"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  void runRefine()
+                }
+              }}
+              placeholder="例如：把背景改成真实手机实拍写实风，并调整动作。Enter 提交，Shift+Enter 换行"
               className="min-w-0 flex-1 border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
             />
-            <button
-              type="button"
-              disabled={refining}
-              onClick={() => {
-                void runRefine()
-              }}
-              className="bg-accent px-3 py-2 text-xs font-medium text-[#fff8ef] hover:bg-accent-dim disabled:opacity-70"
-            >
-              {refining ? '正在完善…' : '执行完善'}
-            </button>
-            <button
-              type="button"
-              disabled={!previousShot || refining}
-              onClick={() => {
-                if (!previousShot) return
-                onChange(previousShot)
-                setPreviousShot(null)
-              }}
-              className="border border-line px-3 py-2 text-xs text-muted hover:text-ink disabled:opacity-40"
-            >
-              撤销上次 AI 完善
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={refining}
+                onClick={() => {
+                  void runRefine()
+                }}
+                className="bg-accent px-3 py-2 text-xs font-medium text-[#fff8ef] hover:bg-accent-dim disabled:opacity-70"
+              >
+                {refining ? '正在修改…' : '执行修改'}
+              </button>
+              <button
+                type="button"
+                disabled={!previousShot || refining}
+                onClick={() => {
+                  if (!previousShot) return
+                  onChange(previousShot)
+                  setPreviousShot(null)
+                  setRefineSummary(null)
+                  setAuxHighlight(false)
+                }}
+                className="border border-line px-3 py-2 text-xs text-muted hover:text-ink disabled:opacity-40"
+              >
+                撤销上次 AI 修改
+              </button>
+            </div>
           </div>
+          {refineSummary && (
+            <p className="mt-2 text-xs text-accent" role="status">
+              {refineSummary}
+            </p>
+          )}
           {refineError && (
             <p className="mt-2 text-xs text-red-800" role="alert">
               {refineError}
@@ -370,9 +438,9 @@ export function ShotCard({
                 <button
                   type="button"
                   onClick={() => setRefineOpen((open) => !open)}
-                  className="border border-accent px-2 py-1 text-[11px] text-accent hover:bg-[#fffaf2]"
+                  className="border border-accent bg-accent px-2 py-1 text-[11px] font-medium text-[#fff8ef] hover:bg-accent-dim"
                 >
-                  AI 完善本镜
+                  AI 修改本镜
                 </button>
                 <button
                   type="button"
@@ -496,10 +564,13 @@ export function ShotCard({
             </div>
           </section>
 
-          <section className="mt-3 border border-line">
+          <section className={`mt-3 border ${auxHighlight ? 'border-accent ring-2 ring-accent/20' : 'border-line'}`}>
             <button
               type="button"
-              onClick={() => setAuxOpen((open) => !open)}
+              onClick={() => {
+                setAuxOpen((open) => !open)
+                setAuxHighlight(false)
+              }}
               className="flex w-full items-center justify-between px-3 py-2 text-left text-sm text-ink hover:bg-[#fffaf2]"
             >
               <span>辅助信息与首帧生图 Prompt</span>

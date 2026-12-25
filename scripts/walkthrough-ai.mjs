@@ -121,20 +121,23 @@ if (generatedShotCount !== 6) throw new Error(`expected 6 generated shots, got $
 await page.screenshot({ path: artifactPath('assets_openai_board_ready.png') })
 
 const firstGeneratedShot = page.locator('article').first()
-await firstGeneratedShot.getByRole('button', { name: 'AI 完善本镜' }).click()
-await firstGeneratedShot.getByPlaceholder('例如：把动作拆得更细，并保留原台词').fill('细化时间段动作')
+const firstVideoPrompt = firstGeneratedShot.locator('section').filter({ hasText: 'AI 生视频 Prompt' }).locator('textarea')
+await firstGeneratedShot.getByRole('button', { name: 'AI 修改本镜' }).first().click()
+await firstGeneratedShot.getByPlaceholder('例如：把背景改成真实手机实拍写实风，并调整动作。Enter 提交，Shift+Enter 换行').fill('细化时间段动作')
 await page.screenshot({ path: artifactPath('shot_ai_refine_bar_0360.png') })
-await firstGeneratedShot.getByRole('button', { name: '执行完善' }).click()
-await firstGeneratedShot.getByRole('button', { name: '正在完善…' }).waitFor({ timeout: 5000 }).catch(() => {})
-await firstGeneratedShot.getByRole('button', { name: '执行完善' }).waitFor({ timeout: 15000 })
-if (!(await firstGeneratedShot.locator('textarea').first().inputValue()).includes('AI 细化')) {
+await firstGeneratedShot.getByRole('button', { name: '执行修改' }).click()
+await firstGeneratedShot.getByRole('button', { name: '正在修改…' }).waitFor({ timeout: 5000 }).catch(() => {})
+await firstGeneratedShot.getByRole('button', { name: '执行修改' }).waitFor({ timeout: 15000 })
+const refinedVideoPrompt = await firstVideoPrompt.inputValue()
+if (!refinedVideoPrompt.includes('AI 细化') && !refinedVideoPrompt.includes('按指令重写细节')) {
   throw new Error('refine did not update the video prompt beats')
 }
-await firstGeneratedShot.getByRole('button', { name: '撤销上次 AI 完善' }).click()
+await firstGeneratedShot.getByRole('button', { name: '撤销上次 AI 修改' }).click()
 await firstGeneratedShot.getByText('时间段节拍').waitFor()
-await firstGeneratedShot.getByRole('button', { name: '执行完善' }).click()
-await firstGeneratedShot.getByRole('button', { name: '执行完善' }).waitFor({ timeout: 15000 })
-if (!(await firstGeneratedShot.locator('textarea').first().inputValue()).includes('AI 细化')) {
+await firstGeneratedShot.getByRole('button', { name: '执行修改' }).click()
+await firstGeneratedShot.getByRole('button', { name: '执行修改' }).waitFor({ timeout: 15000 })
+const refinedVideoPromptAgain = await firstVideoPrompt.inputValue()
+if (!refinedVideoPromptAgain.includes('AI 细化') && !refinedVideoPromptAgain.includes('按指令重写细节')) {
   throw new Error('second refine did not update the video prompt beats')
 }
 

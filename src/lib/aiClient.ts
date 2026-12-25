@@ -212,6 +212,7 @@ export async function refineShotWithFallback(input: {
   prevShot?: Shot
   nextShot?: Shot
   instruction: string
+  scope?: 'all' | 'video' | 'image'
 }): Promise<{ shot: Shot; source: 'llm' | 'mock'; warning?: string }> {
   const local = () =>
     applyLocalShotRefine({
@@ -222,6 +223,7 @@ export async function refineShotWithFallback(input: {
       },
       shot: input.shot,
       instruction: input.instruction,
+      scope: input.scope,
     })
 
   try {
@@ -235,7 +237,7 @@ export async function refineShotWithFallback(input: {
       throw error
     }
     const payload = (await response.json()) as { shot?: Shot; source?: 'llm' | 'mock' }
-    if (!payload.shot) throw new AiClientError('单镜头完善未返回有效结果。')
+    if (!payload.shot) throw new AiClientError('单镜头修改未返回有效结果。')
     return {
       shot: {
         ...input.shot,

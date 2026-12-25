@@ -17,7 +17,7 @@ import {
   synopsisImageUrls,
 } from './completeSynopsis'
 import { buildPlanStoryboardMessages, buildLocalStoryboardPlan, parseStoryboardPlan } from './planStoryboard'
-import { applyLocalShotRefine, buildRefineShotMessages, parseRefinedShot, summarizeShot } from './refineShot'
+import { applyLocalShotRefine, buildRefineShotMessages, normalizeRefineScope, parseRefinedShot, summarizeShot } from './refineShot'
 import { buildStoryboardMessages } from './storyboardPrompt'
 import { MAX_REFERENCE_IMAGES, type AiConfigUpdate, type AiProviderKind } from './types'
 import {
@@ -204,6 +204,7 @@ function asShot(value: unknown): Shot | null {
     imageUrl: typeof record.imageUrl === 'string' ? record.imageUrl : undefined,
     imageSource: record.imageSource,
     imageLabel: typeof record.imageLabel === 'string' ? record.imageLabel : undefined,
+    usePrevShotRef: typeof record.usePrevShotRef === 'boolean' ? record.usePrevShotRef : undefined,
   }
 }
 
@@ -430,6 +431,7 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
   try {
     const body = (await parseJsonBody(req)) as {
       instruction?: string
+      scope?: unknown
       shot?: unknown
       idea?: {
         title?: string
@@ -446,11 +448,11 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
     const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : ''
     const shot = asShot(body.shot)
     if (!instruction) {
-      sendJson(res, 400, { error: '完善本镜需要提供修改指令。' })
+      sendJson(res, 400, { error: '修改本镜需要提供修改指令。' })
       return
     }
     if (!shot) {
-      sendJson(res, 400, { error: '完善本镜需要提供当前镜头数据。' })
+      sendJson(res, 400, { error: '修改本镜需要提供当前镜头数据。' })
       return
     }
     const idea = {
@@ -464,14 +466,14 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
       prevShotSummary: typeof body.idea?.prevShotSummary === 'string' ? body.idea.prevShotSummary : summarizeShot(body.prevShot),
       nextShotSummary: typeof body.idea?.nextShotSummary === 'string' ? body.idea.nextShotSummary : summarizeShot(body.nextShot),
     }
-    const input = { idea, shot, instruction }
+    const input = { idea, shot, instruction, scope: normalizeRefineScope(body.scope) }
     const runtime = readAiRuntimeConfig()
     if (!isEndpointConfigured(runtime.llm)) {
       sendJson(res, 200, { source: 'mock', shot: applyLocalShotRefine(input) })
       return
     }
     const content = await createChatCompletion(runtime.llm, buildRefineShotMessages(input))
-    sendJson(res, 200, { source: 'llm', shot: parseRefinedShot(content, shot, idea, instruction) })
+    sendJson(res, 200, { source: 'llm', shot: parseRefinedShot(content, shot, idea, instruction, input.scope) })
   } catch (error) {
     const payload = asErrorPayload(error)
     sendJson(res, payload.status, payload.body)
