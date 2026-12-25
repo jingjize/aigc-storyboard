@@ -149,11 +149,17 @@ export function ShotCard({
   }, [shot.durationSec])
   const badges = summarizeBeatBadges(beats)
   const sceneRef = referenceImages.find((item) => item.kind === 'scene')
+  const characterRefs = referenceImages.filter((item) => item.kind === 'character')
+  const styleRef = referenceImages.find((item) => item.kind === 'style')
   const promptContext = {
     visualStyle,
-    characterLabels: referenceImages.filter((item) => item.kind === 'character').map((item) => item.label || '').filter(Boolean),
-    styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
+    characterLabels: characterRefs.map((item) => item.label || '').filter(Boolean),
+    styleLabel: styleRef?.label,
     sceneLabel: sceneRef ? sceneRef.label || '场景' : undefined,
+    characterRefCount: characterRefs.length,
+    styleRefEnabled: Boolean(styleRef),
+    sceneRefEnabled: Boolean(sceneRef),
+    prevShotRefEnabled: Boolean(shot.usePrevShotRef && prevShot?.imageUrl),
   }
   const videoPrompt = getDisplayedPrompt(shot, 'video', promptLang)
   const promptRows = Math.max(promptExpanded ? 16 : 10, videoPrompt.split('\n').length + 1)
@@ -190,6 +196,10 @@ export function ShotCard({
           characterLabels: promptContext.characterLabels,
           styleLabel: promptContext.styleLabel,
           sceneLabel: promptContext.sceneLabel,
+          characterRefCount: promptContext.characterRefCount,
+          styleRefEnabled: promptContext.styleRefEnabled,
+          sceneRefEnabled: promptContext.sceneRefEnabled,
+          prevShotRefEnabled: promptContext.prevShotRefEnabled,
           prevShotSummary,
           nextShotSummary,
         },

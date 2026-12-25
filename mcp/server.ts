@@ -260,7 +260,7 @@ function createServer() {
     {
       title: '列出风格模板 / List templates',
       description:
-        '列出全部内置与自定义风格模板，包括赛璐珞卡通动画、3D 写实、毛绒玩偶、Live2D、水彩绘本、赛博霓虹 MV。List built-in and custom style templates.',
+        '列出全部内置与自定义风格模板，包括赛璐珞卡通动画、3D 写实、毛绒玩偶、Live2D、水彩绘本、赛博霓虹 MV、实拍+2D破次元。List built-in and custom style templates.',
       inputSchema: {},
     },
     async () => {

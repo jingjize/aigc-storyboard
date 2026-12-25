@@ -1,5 +1,7 @@
 import { MOCK_IDEAS } from '../data/mockIdeas'
 import { enrichShotPrompts } from '../../shared/ai/promptCanon'
+import { referenceSlotsFromIdea } from '../../shared/ai/referenceImageIndex'
+import { BUILTIN_TEMPLATES } from '../data/styleTemplates'
 import type { CharacterRef, Idea, IdeaTag, SceneRef, StyleRef, StyleTemplate } from '../types/storyboard'
 import { normalizeShot } from './preview'
 
@@ -81,13 +83,19 @@ export function normalizeIdeas(ideas: Idea[]): Idea[] {
       updatedAt: typeof idea.updatedAt === 'string' ? idea.updatedAt : idea.createdAt,
       targetDurationSec: Math.max(1, Math.round(idea.targetDurationSec) || 1),
       shots: Array.isArray(idea.shots)
-        ? idea.shots.map((shot) => {
+        ? idea.shots.map((shot, index, shots) => {
             const normalized = normalizeShot(shot)
+            const prevShot = index > 0 ? shots[index - 1] : undefined
             return enrichShotPrompts(normalized, {
               visualStyle: idea.visualStyle,
               characterLabels: characterRefs?.map((item) => item.name || item.label),
               styleLabel: idea.styleRef?.label,
               sceneLabel: idea.sceneRef?.imageUrl ? idea.sceneRef.label?.trim() || '场景' : undefined,
+              ...referenceSlotsFromIdea(
+                { characterRefs, styleRef: idea.styleRef, sceneRef: idea.sceneRef },
+                normalized,
+                prevShot,
+              ),
             })
           })
         : [],
@@ -153,9 +161,11 @@ export function normalizeStore(value: unknown): StoryboardStore | null {
   if (!Array.isArray(raw.ideas)) return null
   const ideas = normalizeIdeas(raw.ideas as Idea[])
   if (ideas.length === 0) return null
-  const customTemplates = Array.isArray(raw.customTemplates)
+  const storedTemplates = Array.isArray(raw.customTemplates)
     ? raw.customTemplates.map(normalizeTemplate).filter((item): item is StyleTemplate => Boolean(item))
     : []
+  const builtinIds = new Set(BUILTIN_TEMPLATES.map((item) => item.id))
+  const customTemplates = storedTemplates.filter((item) => item.isCustom && !builtinIds.has(item.id))
   return {
     ideas,
     customTemplates,

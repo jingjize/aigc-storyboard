@@ -132,8 +132,9 @@ export function buildRefineStoryboardMessages(input: RefineStoryboardInput): Arr
         '语速硬约束：若某镜有台词，durationSec 必须满足 >= ceil(台词字数 / 3.5) + 1。含台词节拍优先分配足够秒数；切画面放到后段无台词缓冲。',
         '有台词的节拍必须写防抢跑约束：中文「说话段保持镜头对准说话人，完整说完本段台词后再切画面」，英文「Keep camera on the speaker until the line finishes before cutting」。后续无台词切镜段必须明确标出无台词。',
         input.idea.sceneLabel !== undefined
-          ? '已提供场景参考图，中英文 Prompt 必须写：场景严格参考场景参考图中的空间布局与光影 / Scene strictly follows the scene reference image\'s layout and lighting。'
+          ? '已提供场景参考图，中英文 Prompt 必须写：场景严格参考场景参考图中的空间布局与光影 / Scene strictly follows the scene reference image layout and lighting。'
           : '未提供场景参考图时不要写场景参考图说明。',
+        '每张实际启用的参考图都要按连续编号标注 @image N：先人物参考图，再画风参考图，再场景参考图；未上传的参考图不占号。中英文编号必须一致。',
         '禁止空洞套话。保持全片故事连贯，不要改成另一个故事。',
       ].join('\n'),
     },

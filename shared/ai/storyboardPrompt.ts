@@ -19,6 +19,9 @@ export interface StoryboardPromptInput {
   characterLabels?: string[]
   styleLabel?: string
   sceneLabel?: string
+  characterRefCount?: number
+  styleRefEnabled?: boolean
+  sceneRefEnabled?: boolean
 }
 
 export function suggestShotCount(targetDurationSec: number): number {
@@ -50,8 +53,9 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
       ? `画风参考：${input.styleLabel}。每个镜头都要写：画面风格与色调严格参考画风参考图（${input.styleLabel}）。`
       : `画风参考跟随视觉风格「${input.visualStyle}」。每个镜头都要写：画面风格与色调严格参考画风参考图。`,
     input.sceneLabel !== undefined
-      ? '已提供场景参考图。每个镜头都要写：场景严格参考场景参考图中的空间布局与光影。英文对应写 Scene strictly follows the scene reference image\'s layout and lighting。'
+      ? '已提供场景参考图。每个镜头都要写：场景严格参考场景参考图中的空间布局与光影。英文对应写 Scene strictly follows the scene reference image layout and lighting。'
       : '当前未提供场景参考图，不要写场景参考图相关说明。',
+    '每张实际启用的参考图都要按连续编号标注 @image N：先人物参考图，再画风参考图，再场景参考图；未上传的参考图不占号。中英文编号必须一致。',
   ].join('\n')
   const templateBlock = input.template
     ? [

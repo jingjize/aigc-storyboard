@@ -30,6 +30,7 @@ import {
   syncSharedStore,
 } from './lib/storage'
 import { applyComposedVideoPrompts, syncShotFromBeats } from '../shared/ai/shotBeats'
+import { enrichImagePrompt } from '../shared/ai/promptCanon'
 import { collectIdeaReferenceImages, ideaPromptContext, shouldAttachReferenceImages } from './lib/referenceImages'
 import { touchIdea } from './lib/storeNormalize'
 import { applyTemplateToIdea, createCustomTemplateFromIdea, findTemplate } from './lib/templates'
@@ -429,14 +430,27 @@ export default function App() {
                 onChange={(updater) =>
                   updateIdea(selected.id, (idea) => {
                     const next = updater(idea)
-                    const sceneChanged =
+                    const refsChanged =
+                      JSON.stringify(idea.characterRefs ?? []) !== JSON.stringify(next.characterRefs ?? []) ||
+                      (idea.styleRef?.imageUrl || '') !== (next.styleRef?.imageUrl || '') ||
+                      (idea.styleRef?.label || '') !== (next.styleRef?.label || '') ||
                       (idea.sceneRef?.imageUrl || '') !== (next.sceneRef?.imageUrl || '') ||
                       (idea.sceneRef?.label || '') !== (next.sceneRef?.label || '')
-                    if (!sceneChanged) return next
-                    const context = ideaPromptContext(next)
+                    if (!refsChanged) return next
+                    const shots = [...next.shots].sort((a, b) => a.order - b.order)
                     return {
                       ...next,
-                      shots: next.shots.map((shot) => applyComposedVideoPrompts(syncShotFromBeats(shot), context)),
+                      shots: shots.map((shot, index) => {
+                        const context = ideaPromptContext(next, shot, shots[index - 1])
+                        const recomposed = applyComposedVideoPrompts(syncShotFromBeats(shot), context)
+                        return {
+                          ...recomposed,
+                          imagePrompt: enrichImagePrompt(recomposed.imagePrompt, context, 'zh'),
+                          imagePromptEn: recomposed.imagePromptEn
+                            ? enrichImagePrompt(recomposed.imagePromptEn, context, 'en')
+                            : recomposed.imagePromptEn,
+                        }
+                      }),
                     }
                   })
                 }
@@ -448,6 +462,9 @@ export default function App() {
                 characterLabels={ideaPromptContext(selected).characterLabels}
                 styleLabel={ideaPromptContext(selected).styleLabel}
                 sceneLabel={ideaPromptContext(selected).sceneLabel}
+                characterRefCount={ideaPromptContext(selected).characterRefCount}
+                styleRefEnabled={ideaPromptContext(selected).styleRefEnabled}
+                sceneRefEnabled={ideaPromptContext(selected).sceneRefEnabled}
                 onApply={({ shots, visualStyle }) =>
                   updateIdea(selected.id, (idea) => ({
                     ...idea,

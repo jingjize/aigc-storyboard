@@ -1,8 +1,10 @@
 import type { CameraMove, Shot, ShotScale } from '../../src/types/storyboard'
 import { formatVideoPromptAudioLine, promptHasDefaultNoBgmLine, userRequestedBgm } from './audioCanon'
 import { countSpokenChars } from './dialoguePacing'
+import { annotateReferenceImageIndexes } from './referenceImageIndex'
 import {
   buildReferenceInstruction,
+  buildSceneReferenceNote,
   enrichImagePrompt,
   enrichShotPrompts,
   hasReferenceInstruction,
@@ -21,6 +23,10 @@ export interface RefineShotContext {
   characterLabels?: string[]
   styleLabel?: string
   sceneLabel?: string
+  characterRefCount?: number
+  styleRefEnabled?: boolean
+  sceneRefEnabled?: boolean
+  prevShotRefEnabled?: boolean
   prevShotSummary?: string
   nextShotSummary?: string
 }
@@ -153,6 +159,10 @@ function promptContext(idea: RefineShotContext, instruction: string, audio?: str
     characterLabels: idea.characterLabels,
     styleLabel: idea.styleLabel,
     sceneLabel: idea.sceneLabel,
+    characterRefCount: idea.characterRefCount,
+    styleRefEnabled: idea.styleRefEnabled,
+    sceneRefEnabled: idea.sceneRefEnabled ?? idea.sceneLabel !== undefined,
+    prevShotRefEnabled: idea.prevShotRefEnabled,
     allowBgm: userRequestedBgm(instruction) || userRequestedBgm(audio),
   }
 }
@@ -168,10 +178,7 @@ function ensureVideoPromptGuards(
     const note = buildReferenceInstruction(context, language)
     next = next ? `${note}\n${next}` : note
   } else if (context.sceneLabel !== undefined && !hasSceneReferenceInstruction(next)) {
-    const sceneNote =
-      language === 'en'
-        ? "Scene strictly follows the scene reference image's layout and lighting"
-        : '场景严格参考场景参考图中的空间布局与光影'
+    const sceneNote = buildSceneReferenceNote(context, language)
     const lines = next.split('\n')
     const refIndex = lines.findIndex((line) => hasReferenceInstruction(line) || /人物外观严格参考|character appearance strictly follows/i.test(line))
     const index = refIndex >= 0 ? refIndex : 0
@@ -184,7 +191,7 @@ function ensureVideoPromptGuards(
   }
   const hasSpoken =
     countSpokenChars(shot.subtitle) > 0 || (shot.beats ?? []).some((beat) => countSpokenChars(beat.dialogue || '') > 0)
-  return ensureAntiRushLine(next, language, hasSpoken)
+  return annotateReferenceImageIndexes(ensureAntiRushLine(next, language, hasSpoken), context, language)
 }
 
 function keepOrComposeVideoPrompt(
@@ -268,8 +275,9 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
         '语速硬约束：若本镜有台词，durationSec 必须满足 >= ceil(台词字数 / 3.5) + 1。含台词节拍优先分配足够秒数；切画面放到后段无台词缓冲。',
         '有台词的节拍必须写防抢跑约束：中文「说话段保持镜头对准说话人，完整说完本段台词后再切画面」，英文「Keep camera on the speaker until the line finishes before cutting」。后续无台词切镜段必须明确标出无台词。',
         input.idea.sceneLabel !== undefined
-          ? '已提供场景参考图，中英文 Prompt 必须写：场景严格参考场景参考图中的空间布局与光影 / Scene strictly follows the scene reference image\'s layout and lighting。'
+          ? '已提供场景参考图，中英文 Prompt 必须写：场景严格参考场景参考图中的空间布局与光影 / Scene strictly follows the scene reference image layout and lighting。'
           : '未提供场景参考图时不要写场景参考图说明。',
+        '每张实际启用的参考图都要按连续编号标注 @image N：先人物参考图，再画风参考图，再场景参考图；未上传的参考图不占号。中英文编号必须一致。',
         '禁止空洞套话，例如“主体进入画面并建立动作起点”“主体推进核心动作”“主体完成收束动作”。',
         '保持与前后镜头连贯，不要改成另一个故事。',
       ].join('\n'),

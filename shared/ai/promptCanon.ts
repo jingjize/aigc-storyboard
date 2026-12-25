@@ -2,6 +2,12 @@ import type { Shot, ShotBeat } from '../../src/types/storyboard'
 import { sanitizeShotAudio } from './audioCanon'
 import { countSpokenChars } from './dialoguePacing'
 import {
+  annotateReferenceImageIndexes,
+  assignReferenceImageIndexes,
+  formatImageTokens,
+  type ReferenceImageSlots,
+} from './referenceImageIndex'
+import {
   applyComposedVideoPrompts,
   composeVideoPromptFromBeats,
   deriveBeatsFromShot,
@@ -16,7 +22,7 @@ import {
 
 export type PromptLanguage = 'zh' | 'en'
 
-export interface PromptReferenceContext {
+export interface PromptReferenceContext extends ReferenceImageSlots {
   characterLabels?: string[]
   styleLabel?: string
   sceneLabel?: string
@@ -123,30 +129,51 @@ export function ensurePreciseSubtitle(
   return buildPreciseSubtitle(shot, context, 'zh')
 }
 
+export function buildSceneReferenceNote(context: PromptReferenceContext = {}, language: PromptLanguage = 'zh'): string {
+  if (context.sceneLabel === undefined) return ''
+  const sceneIndex = assignReferenceImageIndexes(context).sceneIndex
+  const sceneToken = sceneIndex ? ` @image ${sceneIndex}` : ''
+  return language === 'en'
+    ? sceneToken
+      ? `Scene strictly follows the scene reference image${sceneToken}'s layout and lighting`
+      : "Scene strictly follows the scene reference image's layout and lighting"
+    : `场景严格参考场景参考图${sceneToken}${sceneToken ? ' ' : ''}中的空间布局与光影`
+}
+
 export function buildReferenceInstruction(context: PromptReferenceContext = {}, language: PromptLanguage = 'zh'): string {
   const names = (context.characterLabels ?? []).map((item) => item.trim()).filter(Boolean)
   const styleName = context.styleLabel?.trim() || context.visualStyle?.trim()
-  const sceneNote = context.sceneLabel !== undefined
+  const indexes = assignReferenceImageIndexes(context)
+  const characterTokens = formatImageTokens(indexes.characterIndexes, language)
+  const styleToken = indexes.styleIndex ? ` @image ${indexes.styleIndex}` : ''
+  const sceneNote = buildSceneReferenceNote(context, language)
+  const prevNote = indexes.prevShotIndex
     ? language === 'en'
-      ? "Scene strictly follows the scene reference image's layout and lighting"
-      : '场景严格参考场景参考图中的空间布局与光影'
+      ? `previous shot reference @image ${indexes.prevShotIndex}`
+      : `上一镜参考 @image ${indexes.prevShotIndex}`
     : ''
   if (language === 'en') {
     const character = names.length
-      ? `character appearance strictly follows the character reference image (${names.join(', ')})`
-      : 'character appearance strictly follows the character reference image and stays consistent'
+      ? `character appearance strictly follows the character reference image${characterTokens ? ` ${characterTokens}` : ''} (${names.join(', ')})`
+      : `character appearance strictly follows the character reference image${characterTokens ? ` ${characterTokens}` : ''} and stays consistent`
     const style = styleName
-      ? `visual style and color tone strictly follow the style reference image (${styleName})`
-      : 'visual style and color tone strictly follow the style reference image'
-    return sceneNote ? `${character}; ${style}; ${sceneNote}` : `${character}; ${style}`
+      ? `visual style and color tone strictly follow the style reference image${styleToken} (${styleName})`
+      : `visual style and color tone strictly follow the style reference image${styleToken}`
+    const parts = [character, style]
+    if (sceneNote) parts.push(sceneNote)
+    if (prevNote) parts.push(prevNote)
+    return parts.join('; ')
   }
   const character = names.length
-    ? `人物外观严格参考人物参考图（${names.join('、')}）`
-    : '人物外观严格参考人物参考图，保持角色外形前后一致'
+    ? `人物外观严格参考人物参考图${characterTokens ? ` ${characterTokens}` : ''}（${names.join('、')}）`
+    : `人物外观严格参考人物参考图${characterTokens ? ` ${characterTokens}` : ''}，保持角色外形前后一致`
   const style = styleName
-    ? `画面风格与色调严格参考画风参考图（${styleName}）`
-    : '画面风格与色调严格参考画风参考图'
-  return sceneNote ? `${character}，${style}，${sceneNote}` : `${character}，${style}`
+    ? `画面风格与色调严格参考画风参考图${styleToken}（${styleName}）`
+    : `画面风格与色调严格参考画风参考图${styleToken}`
+  const parts = [character, style]
+  if (sceneNote) parts.push(sceneNote)
+  if (prevNote) parts.push(prevNote)
+  return parts.join('，')
 }
 
 export function hasSceneReferenceInstruction(text: string): boolean {
@@ -200,13 +227,10 @@ export function ensureReferenceInstruction(
     const note = buildReferenceInstruction(context, language)
     next = trimmed ? `${trimmed}${language === 'en' ? '. ' : '。'}${note}` : note
   } else if (context.sceneLabel !== undefined && !hasSceneReferenceInstruction(trimmed)) {
-    const sceneNote =
-      language === 'en'
-        ? "Scene strictly follows the scene reference image's layout and lighting"
-        : '场景严格参考场景参考图中的空间布局与光影'
+    const sceneNote = buildSceneReferenceNote(context, language)
     next = `${trimmed}${language === 'en' ? '. ' : '。'}${sceneNote}`
   }
-  return next
+  return annotateReferenceImageIndexes(next, context, language)
 }
 
 export function ensureTimedActionScript(
@@ -325,10 +349,18 @@ export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: P
     beats: composed.beats,
     scale: composed.scale,
     cameraMove: composed.cameraMove,
-    imagePrompt: enrichImagePrompt(pair.imagePrompt, context, 'zh'),
-    videoPrompt: ensureAntiRushLine(recomposeZh ? composed.videoPrompt : pair.videoPrompt, 'zh', hasSpoken),
-    imagePromptEn: enrichImagePrompt(pair.imagePromptEn, context, 'en'),
-    videoPromptEn: ensureAntiRushLine(recomposeEn ? composed.videoPromptEn || '' : pair.videoPromptEn, 'en', hasSpoken),
+    imagePrompt: annotateReferenceImageIndexes(enrichImagePrompt(pair.imagePrompt, context, 'zh'), context, 'zh'),
+    videoPrompt: annotateReferenceImageIndexes(
+      ensureAntiRushLine(recomposeZh ? composed.videoPrompt : pair.videoPrompt, 'zh', hasSpoken),
+      context,
+      'zh',
+    ),
+    imagePromptEn: annotateReferenceImageIndexes(enrichImagePrompt(pair.imagePromptEn, context, 'en'), context, 'en'),
+    videoPromptEn: annotateReferenceImageIndexes(
+      ensureAntiRushLine(recomposeEn ? composed.videoPromptEn || '' : pair.videoPromptEn, 'en', hasSpoken),
+      context,
+      'en',
+    ),
   }
 }
 
@@ -354,11 +386,9 @@ function ensureNamedReferenceInstruction(
   const missingScene = context.sceneLabel !== undefined && !hasSceneReferenceInstruction(text)
   if (!missingNames.length && !missingStyle && !missingScene) return text
   if (!missingNames.length && !missingStyle && missingScene) {
-    const sceneNote =
-      language === 'en'
-        ? "Scene strictly follows the scene reference image's layout and lighting"
-        : '场景严格参考场景参考图中的空间布局与光影'
-    return text.trim() ? `${text.trim()}${language === 'en' ? '. ' : '。'}${sceneNote}` : sceneNote
+    const sceneNote = buildSceneReferenceNote(context, language)
+    const next = text.trim() ? `${text.trim()}${language === 'en' ? '. ' : '。'}${sceneNote}` : sceneNote
+    return annotateReferenceImageIndexes(next, context, language)
   }
   const namedContext = {
     ...context,
@@ -366,7 +396,8 @@ function ensureNamedReferenceInstruction(
     styleLabel: missingStyle ? styleName : context.styleLabel,
   }
   const note = buildReferenceInstruction(namedContext, language)
-  return text.trim() ? `${text.trim()}${language === 'en' ? '. ' : '。'}${note}` : note
+  const next = text.trim() ? `${text.trim()}${language === 'en' ? '. ' : '。'}${note}` : note
+  return annotateReferenceImageIndexes(next, context, language)
 }
 
 export function composeExportPrompt(
@@ -397,7 +428,7 @@ export function composeExportPrompt(
           language,
         )
       : source
-  return ensureNamedReferenceInstruction(prompt, context, language)
+  return annotateReferenceImageIndexes(ensureNamedReferenceInstruction(prompt, context, language), context, language)
 }
 
 export function applyDisplayedPrompt<T extends TimedPromptShot>(

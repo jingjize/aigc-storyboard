@@ -146,6 +146,7 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
       {
         visualStyle: form.visualStyle,
         characterLabels: characterCastLabels(form.characterRefs),
+        characterRefCount: (form.characterRefs ?? []).filter((item) => item.imageUrl?.trim()).length,
         allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
       },
     )
@@ -185,6 +186,7 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
         {
           visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle,
           characterLabels,
+          characterRefCount: characterRefs?.length ?? 0,
           allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
         },
       ),

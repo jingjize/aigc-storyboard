@@ -30,6 +30,9 @@ interface StoryboardRefinePanelProps {
   characterLabels?: string[]
   styleLabel?: string
   sceneLabel?: string
+  characterRefCount?: number
+  styleRefEnabled?: boolean
+  sceneRefEnabled?: boolean
   onApply: (next: { shots: Shot[]; visualStyle?: string }) => void
 }
 
@@ -39,6 +42,9 @@ export function StoryboardRefinePanel({
   characterLabels,
   styleLabel,
   sceneLabel,
+  characterRefCount,
+  styleRefEnabled,
+  sceneRefEnabled,
   onApply,
 }: StoryboardRefinePanelProps) {
   const [open, setOpen] = useState(false)
@@ -67,6 +73,9 @@ export function StoryboardRefinePanel({
           characterLabels,
           styleLabel,
           sceneLabel,
+          characterRefCount,
+          styleRefEnabled,
+          sceneRefEnabled,
         },
         shots,
         instruction: text,

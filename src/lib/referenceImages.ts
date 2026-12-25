@@ -1,3 +1,4 @@
+import { referenceSlotsFromIdea } from '../../shared/ai/referenceImageIndex'
 import type { GenerateImageReference } from './aiClient'
 import type { Idea, Shot } from '../types/storyboard'
 
@@ -22,12 +23,13 @@ export function ideaSceneLabel(idea: Pick<Idea, 'sceneRef'>): string | undefined
   return idea.sceneRef.label?.trim() || '场景'
 }
 
-export function ideaPromptContext(idea: Idea) {
+export function ideaPromptContext(idea: Idea, shot?: Shot, prevShot?: Shot | null) {
   return {
     visualStyle: idea.visualStyle,
     characterLabels: idea.characterRefs?.map((item) => item.name || item.label),
     styleLabel: idea.styleRef?.label,
     sceneLabel: ideaSceneLabel(idea),
+    ...referenceSlotsFromIdea(idea, shot, prevShot),
   }
 }
 

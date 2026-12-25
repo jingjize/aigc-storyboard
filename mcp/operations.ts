@@ -1,5 +1,6 @@
 import { MOCK_IDEAS } from '../src/data/mockIdeas'
 import { enrichShotPrompts } from '../shared/ai/promptCanon'
+import { referenceSlotsFromIdea } from '../shared/ai/referenceImageIndex'
 import { createBlankShot, createIdeaFromForm, reorderShots } from '../src/lib/generateStoryboard'
 import { toExportJson, toMarkdown } from '../src/lib/exportMarkdown'
 import { applyTemplateKeywords, applyTemplateToIdea, findTemplate, listTemplates } from '../src/lib/templates'
@@ -13,6 +14,35 @@ const TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
 
 function uid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+}
+
+function reenrichIdeaShots(idea: Idea): Idea {
+  const shots = [...idea.shots].sort((a, b) => a.order - b.order)
+  const template = findTemplate(idea.templateId, readSharedStore().customTemplates)
+  return {
+    ...idea,
+    shots: shots.map((shot, index) => {
+      const enriched = enrichShotPrompts(shot, {
+        visualStyle: idea.visualStyle,
+        characterLabels: idea.characterRefs?.map((item) => item.name || item.label),
+        styleLabel: idea.styleRef?.label,
+        sceneLabel: idea.sceneRef?.imageUrl ? idea.sceneRef.label?.trim() || '场景' : undefined,
+        ...referenceSlotsFromIdea(idea, shot, shots[index - 1]),
+      })
+      if (!template) return enriched
+      return {
+        ...enriched,
+        imagePrompt: applyTemplateKeywords(enriched.imagePrompt, template.imagePromptKeywords, idea.appliedTemplateKeywords?.image),
+        videoPrompt: applyTemplateKeywords(enriched.videoPrompt, template.videoPromptKeywords, idea.appliedTemplateKeywords?.video),
+        imagePromptEn: enriched.imagePromptEn
+          ? applyTemplateKeywords(enriched.imagePromptEn, template.imagePromptKeywords, idea.appliedTemplateKeywords?.image)
+          : enriched.imagePromptEn,
+        videoPromptEn: enriched.videoPromptEn
+          ? applyTemplateKeywords(enriched.videoPromptEn, template.videoPromptKeywords, idea.appliedTemplateKeywords?.video)
+          : enriched.videoPromptEn,
+      }
+    }),
+  }
 }
 
 function requireIdea(ideaId: string): Idea {
@@ -218,6 +248,7 @@ export function createIdea(input: {
     attachReferenceImages:
       typeof input.attachReferenceImages === 'boolean' ? input.attachReferenceImages : idea.attachReferenceImages,
   })
+  idea = reenrichIdeaShots(idea)
 
   updateSharedStore((current) => ({
     ...current,
@@ -246,11 +277,12 @@ export function updateIdea(input: {
     attachReferenceImages:
       typeof input.attachReferenceImages === 'boolean' ? input.attachReferenceImages : idea.attachReferenceImages,
   })
+  const enrichedIdea = reenrichIdeaShots(nextIdea)
   updateSharedStore((store) => ({
     ...store,
-    ideas: store.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
+    ideas: store.ideas.map((item) => (item.id === idea.id ? enrichedIdea : item)),
   }))
-  return { idea: publicIdea(nextIdea) }
+  return { idea: publicIdea(enrichedIdea) }
 }
 
 export function updateShot(input: {

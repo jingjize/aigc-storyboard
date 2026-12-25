@@ -1,5 +1,6 @@
 import { MOCK_IDEAS, SELECTED_KEY, STORAGE_KEY } from '../data/mockIdeas'
 import type { Idea, StyleTemplate } from '../types/storyboard'
+import { isBuiltinTemplateId } from './templates'
 import {
   createInitialStore,
   mergeStores,
@@ -108,7 +109,9 @@ export function loadCustomTemplates(): StyleTemplate[] {
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
-    return parsed.map(normalizeTemplate).filter((item): item is StyleTemplate => Boolean(item))
+    return parsed
+      .map(normalizeTemplate)
+      .filter((item): item is StyleTemplate => item !== null && !isBuiltinTemplateId(item.id))
   } catch {
     return []
   }

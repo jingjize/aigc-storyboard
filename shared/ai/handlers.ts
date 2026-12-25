@@ -393,6 +393,10 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
       bodyRefs.sceneRef && typeof bodyRefs.sceneRef === 'object' && typeof bodyRefs.sceneRef.imageUrl === 'string' && bodyRefs.sceneRef.imageUrl.trim()
         ? bodyRefs.sceneRef.label?.trim() || '场景'
         : undefined
+    const styleRefEnabled = Boolean(
+      bodyRefs.styleRef && typeof bodyRefs.styleRef === 'object' && typeof (bodyRefs.styleRef as { imageUrl?: string }).imageUrl === 'string' && (bodyRefs.styleRef as { imageUrl?: string }).imageUrl?.trim(),
+    )
+    const characterRefCount = characterRefs.filter((item) => item.imageUrl?.trim()).length
     const content = await createChatCompletion(
       runtime.llm,
       buildStoryboardMessages({
@@ -409,6 +413,9 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
         characterLabels,
         styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
         sceneLabel,
+        characterRefCount,
+        styleRefEnabled,
+        sceneRefEnabled: sceneLabel !== undefined,
       }),
     )
     const shots = parseStoryboardContent(content, {
@@ -417,11 +424,14 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
       template,
       shotCount,
       plan,
-      references: {
-        characterLabels,
-        styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
-        sceneLabel,
-        visualStyle,
+        references: {
+          characterLabels,
+          styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
+          sceneLabel,
+          characterRefCount,
+          styleRefEnabled,
+          sceneRefEnabled: sceneLabel !== undefined,
+          visualStyle,
         allowBgm: userRequestedBgm(
           [concept, title, body.characterNotes, body.styleNotes].filter((item) => typeof item === 'string').join('\n'),
         ),
@@ -451,6 +461,10 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
         characterLabels?: string[]
         styleLabel?: string
         sceneLabel?: string
+        characterRefCount?: number
+        styleRefEnabled?: boolean
+        sceneRefEnabled?: boolean
+        prevShotRefEnabled?: boolean
         prevShotSummary?: string
         nextShotSummary?: string
       }
@@ -475,6 +489,10 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
         : [],
       styleLabel: typeof body.idea?.styleLabel === 'string' ? body.idea.styleLabel : undefined,
       sceneLabel: typeof body.idea?.sceneLabel === 'string' ? body.idea.sceneLabel : undefined,
+      characterRefCount: typeof body.idea?.characterRefCount === 'number' ? body.idea.characterRefCount : undefined,
+      styleRefEnabled: typeof body.idea?.styleRefEnabled === 'boolean' ? body.idea.styleRefEnabled : undefined,
+      sceneRefEnabled: typeof body.idea?.sceneRefEnabled === 'boolean' ? body.idea.sceneRefEnabled : undefined,
+      prevShotRefEnabled: typeof body.idea?.prevShotRefEnabled === 'boolean' ? body.idea.prevShotRefEnabled : undefined,
       prevShotSummary: typeof body.idea?.prevShotSummary === 'string' ? body.idea.prevShotSummary : summarizeShot(body.prevShot),
       nextShotSummary: typeof body.idea?.nextShotSummary === 'string' ? body.idea.nextShotSummary : summarizeShot(body.nextShot),
     }
@@ -509,6 +527,10 @@ export async function handleRefineStoryboard(req: IncomingMessage, res: ServerRe
         characterLabels?: string[]
         styleLabel?: string
         sceneLabel?: string
+        characterRefCount?: number
+        styleRefEnabled?: boolean
+        sceneRefEnabled?: boolean
+        prevShotRefEnabled?: boolean
       }
     }
     const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : ''
@@ -529,6 +551,10 @@ export async function handleRefineStoryboard(req: IncomingMessage, res: ServerRe
         : [],
       styleLabel: typeof body.idea?.styleLabel === 'string' ? body.idea.styleLabel : undefined,
       sceneLabel: typeof body.idea?.sceneLabel === 'string' ? body.idea.sceneLabel : undefined,
+      characterRefCount: typeof body.idea?.characterRefCount === 'number' ? body.idea.characterRefCount : undefined,
+      styleRefEnabled: typeof body.idea?.styleRefEnabled === 'boolean' ? body.idea.styleRefEnabled : undefined,
+      sceneRefEnabled: typeof body.idea?.sceneRefEnabled === 'boolean' ? body.idea.sceneRefEnabled : undefined,
+      prevShotRefEnabled: typeof body.idea?.prevShotRefEnabled === 'boolean' ? body.idea.prevShotRefEnabled : undefined,
     }
     const input = { idea, shots, instruction, scope: normalizeRefineScope(body.scope) }
     const runtime = readAiRuntimeConfig()

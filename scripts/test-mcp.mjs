@@ -61,7 +61,7 @@ if (!resourceUris.includes('storyboard://ideas') || !resourceUris.includes('stor
 
 const templates = parseTool(await client.callTool({ name: 'list_templates', arguments: {} }))
 const templateNames = templates.templates.map((item) => item.name)
-for (const name of ['赛璐珞卡通动画', '3D 写实', '毛绒玩偶', 'Live2D', '水彩绘本', '赛博霓虹 MV']) {
+for (const name of ['赛璐珞卡通动画', '3D 写实', '毛绒玩偶', 'Live2D', '水彩绘本', '赛博霓虹 MV', '实拍+2D破次元']) {
   if (!templateNames.includes(name)) throw new Error(`Missing template ${name}`)
 }
 
@@ -158,6 +158,42 @@ const applied = parseTool(
 const prompt = applied.idea.shots[0].imagePrompt
 if (countMarker(prompt, '【模板风格】') !== 1 || !prompt.includes('plush doll')) {
   throw new Error(`apply_template duplicated or missed keywords: ${prompt}`)
+}
+
+const live2dIdea = parseTool(
+  await client.callTool({
+    name: 'create_idea',
+    arguments: {
+      title: '公园破次元',
+      templateId: 'live-2d-break',
+      targetDurationSec: 12,
+      shotCount: 2,
+      characterRefs: [{ id: 'c-live', name: '小满', label: '小满', imageUrl: '/api/assets/mcp-live/char.png' }],
+      styleRef: { imageUrl: '/api/assets/mcp-live/style.png', label: '破次元' },
+      sceneRef: { imageUrl: '/api/assets/mcp-live/scene.png', label: '公园' },
+    },
+  }),
+)
+if (live2dIdea.idea.templateId !== 'live-2d-break') throw new Error('create_idea did not apply 实拍+2D破次元')
+const livePrompt = live2dIdea.idea.shots[0].videoPrompt
+const liveImage = live2dIdea.idea.shots[0].imagePrompt
+if (!livePrompt.includes('【模板风格】') || !livePrompt.includes('不要毛绒材质') || !livePrompt.includes('NOT kigurumi')) {
+  throw new Error(`live-2d-break videoPrompt missing anti-plush keywords: ${livePrompt}`)
+}
+if (!liveImage.includes('NOT plush toy') || !liveImage.includes('flat 2D')) {
+  throw new Error(`live-2d-break imagePrompt missing 2D overlay keywords: ${liveImage}`)
+}
+if (!livePrompt.includes('人物参考图 @image 1') || !livePrompt.includes('画风参考图 @image 2') || !livePrompt.includes('场景参考图 @image 3')) {
+  throw new Error(`live-2d-break videoPrompt missing consecutive @image numbers: ${livePrompt}`)
+}
+const liveApplied = parseTool(
+  await client.callTool({
+    name: 'apply_template',
+    arguments: { ideaId: live2dIdea.idea.id, templateId: 'live-2d-break' },
+  }),
+)
+if (countMarker(liveApplied.idea.shots[0].videoPrompt, '【模板风格】') !== 1) {
+  throw new Error('apply_template duplicated live-2d-break keywords')
 }
 
 const markdown = parseTool(

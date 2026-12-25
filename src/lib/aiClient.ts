@@ -206,6 +206,10 @@ export async function refineShotWithFallback(input: {
     characterLabels?: string[]
     styleLabel?: string
     sceneLabel?: string
+    characterRefCount?: number
+    styleRefEnabled?: boolean
+    sceneRefEnabled?: boolean
+    prevShotRefEnabled?: boolean
     prevShotSummary?: string
     nextShotSummary?: string
   }
@@ -269,6 +273,10 @@ export async function refineStoryboardWithFallback(input: {
     characterLabels?: string[]
     styleLabel?: string
     sceneLabel?: string
+    characterRefCount?: number
+    styleRefEnabled?: boolean
+    sceneRefEnabled?: boolean
+    prevShotRefEnabled?: boolean
   }
   shots: Shot[]
   instruction: string

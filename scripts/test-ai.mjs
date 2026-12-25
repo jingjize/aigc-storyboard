@@ -352,6 +352,85 @@ try {
     'composed English prompt missing scene reference wording',
   )
 
+  const numberedZhScene = composeVideoPromptFromBeats(
+    {
+      durationSec: 6,
+      scale: '全景',
+      cameraMove: '推镜',
+      sceneDescription: '白天公园',
+      subtitle: '无台词，仅环境音',
+      audio: '风声',
+      beats: [
+        {
+          id: 'n1',
+          startSec: 0,
+          endSec: 6,
+          shotType: '全景',
+          cameraMove: '推镜',
+          action: '角色走进白天公园',
+        },
+      ],
+    },
+    {
+      characterLabels: ['小满'],
+      styleLabel: '实拍破次元',
+      sceneLabel: '公园',
+      characterRefCount: 1,
+      styleRefEnabled: true,
+      sceneRefEnabled: true,
+    },
+    'zh',
+  )
+  const numberedEnScene = composeVideoPromptFromBeats(
+    {
+      durationSec: 6,
+      scale: '全景',
+      cameraMove: '推镜',
+      sceneDescription: 'day park',
+      subtitle: 'no dialogue, ambient sound only',
+      audio: 'wind',
+      beats: [
+        {
+          id: 'n1',
+          startSec: 0,
+          endSec: 6,
+          shotType: '全景',
+          cameraMove: '推镜',
+          action: 'character walks into a daytime park',
+        },
+      ],
+    },
+    {
+      characterLabels: ['小满'],
+      styleLabel: '实拍破次元',
+      sceneLabel: '公园',
+      characterRefCount: 1,
+      styleRefEnabled: true,
+      sceneRefEnabled: true,
+    },
+    'en',
+  )
+  assert(numberedZhScene.includes('人物参考图 @image 1'), `numbered Chinese prompt missing character @image 1: ${numberedZhScene}`)
+  assert(numberedZhScene.includes('画风参考图 @image 2'), `numbered Chinese prompt missing style @image 2: ${numberedZhScene}`)
+  assert(numberedZhScene.includes('场景参考图 @image 3'), `numbered Chinese prompt missing scene @image 3: ${numberedZhScene}`)
+  assert(numberedEnScene.includes('character reference image @image 1'), `numbered English prompt missing character @image 1: ${numberedEnScene}`)
+  assert(numberedEnScene.includes('style reference image @image 2'), `numbered English prompt missing style @image 2: ${numberedEnScene}`)
+  assert(numberedEnScene.includes("scene reference image @image 3's layout and lighting"), `numbered English prompt missing scene @image 3: ${numberedEnScene}`)
+  const numberedSceneOnly = composeVideoPromptFromBeats(
+    {
+      durationSec: 4,
+      scale: '中景',
+      cameraMove: '固定',
+      sceneDescription: '公园',
+      subtitle: '无台词，仅环境音',
+      audio: '风声',
+    },
+    { sceneLabel: '公园', sceneRefEnabled: true },
+    'zh',
+  )
+  assert(numberedSceneOnly.includes('场景参考图 @image 1'), `scene-only prompt should number scene as @image 1: ${numberedSceneOnly}`)
+  assert(!numberedSceneOnly.includes('@image 2'), `unuploaded refs should not occupy numbers: ${numberedSceneOnly}`)
+
   const refsBundled = join(workdir, 'reference-images.mjs')
   await build({
     entryPoints: ['src/lib/referenceImages.ts'],
@@ -371,6 +450,85 @@ try {
   assert(mergedPrev.some((item) => item.kind === 'prev-shot' && item.imageUrl === '/api/assets/idea/shot-1.png'), 'mergeGenerateReferences should append previous shot image')
   const mergedDup = mergeGenerateReferences(collected, { imageUrl: '/api/assets/idea/scene.png' }, true)
   assert(mergedDup.filter((item) => item.imageUrl === '/api/assets/idea/scene.png').length === 1, 'mergeGenerateReferences should dedupe identical URLs')
+
+  const templatesBundled = join(workdir, 'templates.mjs')
+  await build({
+    entryPoints: ['src/lib/templates.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: templatesBundled,
+  })
+  const { listTemplates, applyTemplateToIdea } = await import(templatesBundled)
+  const oldCustom = {
+    id: 'custom-keep-me',
+    name: '我的自定义模板',
+    subtitle: '自定义模板',
+    description: '保留这条自定义模板',
+    defaultTags: ['短视频'],
+    visualStyle: '自定义水彩',
+    imagePromptKeywords: 'custom watercolor',
+    videoPromptKeywords: 'slow pan',
+    defaultDurationSec: 30,
+    recommendedShots: [{ scale: '中景', cameraMove: '固定' }],
+    previewTint: {
+      bg: '#1b2420',
+      bg2: '#314038',
+      accent: '#86b39a',
+      glow: '#d7eadc',
+      subject: '#eef6f0',
+      line: 'rgba(134,179,154,0.35)',
+    },
+    isCustom: true,
+  }
+  const mergedTemplates = listTemplates([
+    oldCustom,
+    { ...oldCustom, id: 'cel-anime', name: '旧赛璐珞', isCustom: true },
+  ])
+  assert(mergedTemplates.some((item) => item.id === 'live-2d-break' && item.name === '实拍+2D破次元'), 'missing builtin template 实拍+2D破次元')
+  assert(mergedTemplates.filter((item) => !item.isCustom).length === 7, `expected 7 builtin templates, got ${mergedTemplates.filter((item) => !item.isCustom).length}`)
+  assert(mergedTemplates.some((item) => item.id === 'custom-keep-me' && item.name === '我的自定义模板'), 'custom template was dropped during builtin merge')
+  assert(mergedTemplates.filter((item) => item.id === 'cel-anime').length === 1, 'builtin merge duplicated cel-anime')
+  const live2dTemplate = mergedTemplates.find((item) => item.id === 'live-2d-break')
+  const appliedIdea = applyTemplateToIdea(
+    {
+      id: 'idea-live-2d',
+      title: '公园散步',
+      tags: ['短视频'],
+      visualStyle: '日系赛璐璐',
+      targetDurationSec: 12,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      characterRefs: [{ id: 'c1', label: '小满', name: '小满', imageUrl: '/api/assets/idea/char.png' }],
+      styleRef: { imageUrl: '/api/assets/idea/style.png', label: '破次元' },
+      sceneRef: { imageUrl: '/api/assets/idea/scene.png', label: '公园' },
+      shots: [
+        {
+          id: 's1',
+          order: 0,
+          scale: '中景',
+          cameraMove: '固定',
+          durationSec: 6,
+          sceneDescription: '公园步道',
+          imagePrompt: '分镜画面，中景，公园步道。人物外观严格参考人物参考图（小满），画面风格与色调严格参考画风参考图（破次元），场景严格参考场景参考图中的空间布局与光影',
+          videoPrompt: '人物外观严格参考人物参考图（小满），画面风格与色调严格参考画风参考图（破次元），场景严格参考场景参考图中的空间布局与光影\n0-6s｜中景｜固定：公园步道',
+          imagePromptEn: 'storyboard frame. character appearance strictly follows the character reference image (小满); visual style and color tone strictly follow the style reference image; Scene strictly follows the scene reference image layout and lighting',
+          videoPromptEn: 'character appearance strictly follows the character reference image (小满); visual style and color tone strictly follow the style reference image; Scene strictly follows the scene reference image layout and lighting\n0-6s｜medium shot｜static: park path',
+          subtitle: '无台词，仅环境音',
+        },
+      ],
+    },
+    live2dTemplate,
+  )
+  const appliedShot = appliedIdea.shots[0]
+  assert(appliedIdea.templateId === 'live-2d-break', 'applyTemplateToIdea did not set live-2d-break')
+  assert(String(appliedShot.imagePrompt).includes('【模板风格】') && String(appliedShot.imagePrompt).includes('NOT plush toy'), `applied imagePrompt missing anti-plush keywords: ${appliedShot.imagePrompt}`)
+  assert(String(appliedShot.videoPrompt).includes('不要毛绒材质') && String(appliedShot.videoPrompt).includes('NOT kigurumi'), `applied videoPrompt missing anti-kigurumi keywords: ${appliedShot.videoPrompt}`)
+  assert(String(appliedShot.imagePromptEn).includes('flat 2D hand-drawn Japanese cel-shaded anime character'), `applied imagePromptEn missing 2D overlay keywords: ${appliedShot.imagePromptEn}`)
+  assert(String(appliedShot.videoPromptEn).includes('handheld live-action smartphone footage'), `applied videoPromptEn missing live-action keywords: ${appliedShot.videoPromptEn}`)
+  assert(String(appliedShot.videoPrompt).includes('人物参考图 @image 1'), `applied videoPrompt missing character @image 1: ${appliedShot.videoPrompt}`)
+  assert(String(appliedShot.videoPrompt).includes('画风参考图 @image 2'), `applied videoPrompt missing style @image 2: ${appliedShot.videoPrompt}`)
+  assert(String(appliedShot.videoPrompt).includes('场景参考图 @image 3'), `applied videoPrompt missing scene @image 3: ${appliedShot.videoPrompt}`)
+  assert(String(appliedShot.videoPromptEn).includes('scene reference image @image 3'), `applied videoPromptEn missing scene @image 3: ${appliedShot.videoPromptEn}`)
   assert(composedZh.includes('0-3s｜全景｜推镜'), 'composed Chinese prompt missing first beat')
   assert(composedZh.includes('3-6s｜特写｜静止'), 'composed Chinese prompt missing second beat')
   assert(composedZh.includes('今晚的风，好像把旧信又吹回来了。'), 'composed Chinese prompt missing exact dialogue')
@@ -1085,12 +1243,12 @@ try {
   assert(sceneStoryboard.response.ok, `scene storyboard generation failed: ${JSON.stringify(sceneStoryboard.payload)}`)
   for (const shot of sceneStoryboard.payload.shots) {
     assert(
-      String(shot.videoPrompt).includes('场景严格参考场景参考图中的空间布局与光影'),
-      `scene storyboard videoPrompt missing scene reference: ${shot.videoPrompt}`,
+      String(shot.videoPrompt).includes('场景参考图 @image 1') && String(shot.videoPrompt).includes('空间布局与光影'),
+      `scene storyboard videoPrompt missing numbered scene reference: ${shot.videoPrompt}`,
     )
     assert(
-      String(shot.videoPromptEn || '').includes("Scene strictly follows the scene reference image's layout and lighting"),
-      `scene storyboard videoPromptEn missing scene reference: ${shot.videoPromptEn}`,
+      String(shot.videoPromptEn || '').includes('scene reference image @image 1'),
+      `scene storyboard videoPromptEn missing numbered scene reference: ${shot.videoPromptEn}`,
     )
   }
 
@@ -1315,12 +1473,13 @@ try {
   })
   assert(refineScene.response.ok, `refine scene failed: ${JSON.stringify(refineScene.payload)}`)
   assert(
-    String(refineScene.payload.shot.videoPrompt).includes('场景严格参考场景参考图中的空间布局与光影'),
-    `refine scene videoPrompt missing scene reference: ${refineScene.payload.shot.videoPrompt}`,
+    String(refineScene.payload.shot.videoPrompt).includes('场景参考图') && String(refineScene.payload.shot.videoPrompt).includes('@image'),
+    `refine scene videoPrompt missing numbered scene reference: ${refineScene.payload.shot.videoPrompt}`,
   )
   assert(
-    String(refineScene.payload.shot.videoPromptEn || '').includes("Scene strictly follows the scene reference image's layout and lighting"),
-    `refine scene videoPromptEn missing scene reference: ${refineScene.payload.shot.videoPromptEn}`,
+    String(refineScene.payload.shot.videoPromptEn || '').includes('scene reference image') &&
+      String(refineScene.payload.shot.videoPromptEn || '').includes('@image'),
+    `refine scene videoPromptEn missing numbered scene reference: ${refineScene.payload.shot.videoPromptEn}`,
   )
 
   const imageB64 = await jsonFetch('/api/ai/generate-image', {
@@ -1721,6 +1880,67 @@ try {
     body: JSON.stringify(putLegacy),
   })
   assert(putMigrated.response.ok, `PUT /api/store migration failed: ${JSON.stringify(putMigrated.payload)}`)
+
+  const legacyTemplates = structuredClone(putMigrated.payload)
+  legacyTemplates.customTemplates = [
+    {
+      id: 'cel-anime',
+      name: '赛璐珞卡通动画',
+      subtitle: 'Cel-shaded Anime',
+      description: '旧内置模板',
+      defaultTags: ['短视频'],
+      visualStyle: '日系赛璐珞',
+      imagePromptKeywords: 'cel-shaded anime',
+      videoPromptKeywords: 'anime timing',
+      defaultDurationSec: 45,
+      recommendedShots: [{ scale: '远景', cameraMove: '推镜' }],
+      previewTint: {
+        bg: '#07111f',
+        bg2: '#12304d',
+        accent: '#38bdf8',
+        glow: '#818cf8',
+        subject: '#dbeafe',
+        line: 'rgba(56,189,248,0.35)',
+      },
+      isCustom: true,
+    },
+    {
+      id: 'custom-keep-store',
+      name: '存量自定义模板',
+      subtitle: '自定义模板',
+      description: '不要丢掉',
+      defaultTags: ['短视频'],
+      visualStyle: '自定义',
+      imagePromptKeywords: 'custom keep',
+      videoPromptKeywords: 'slow pan',
+      defaultDurationSec: 20,
+      recommendedShots: [{ scale: '中景', cameraMove: '固定' }],
+      previewTint: {
+        bg: '#1b2420',
+        bg2: '#314038',
+        accent: '#86b39a',
+        glow: '#d7eadc',
+        subject: '#eef6f0',
+        line: 'rgba(134,179,154,0.35)',
+      },
+      isCustom: true,
+    },
+  ]
+  const mergedStore = await jsonFetch('/api/store', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(legacyTemplates),
+  })
+  assert(mergedStore.response.ok, `PUT /api/store builtin merge failed: ${JSON.stringify(mergedStore.payload)}`)
+  assert(
+    mergedStore.payload.customTemplates?.some((item) => item.id === 'custom-keep-store'),
+    'store merge dropped existing custom template',
+  )
+  assert(
+    !mergedStore.payload.customTemplates?.some((item) => item.id === 'cel-anime' || item.id === 'live-2d-break'),
+    'store should keep builtins out of customTemplates and fill them at list time',
+  )
+  assert(mergedStore.payload.ideas?.length === legacyTemplates.ideas.length, 'store merge dropped ideas')
   assert(
     String(putMigrated.payload.ideas[0].shots[0].imageUrl).startsWith('/api/assets/'),
     'PUT /api/store did not migrate bitmap data URL',

@@ -1,11 +1,16 @@
 import type { CameraMove, Shot, ShotBeat, ShotScale } from '../../src/types/storyboard'
 import { audioHasExplicitBgm, formatVideoPromptAudioLine, promptHasDefaultNoBgmLine } from './audioCanon'
 import { analyzeDialoguePacing, ANTI_RUSH_EN, ANTI_RUSH_ZH, countSpokenChars } from './dialoguePacing'
+import {
+  assignReferenceImageIndexes,
+  formatImageTokens,
+  type ReferenceImageSlots,
+} from './referenceImageIndex'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 
 export type BeatPromptLanguage = 'zh' | 'en'
 
-export interface BeatPromptContext {
+export interface BeatPromptContext extends ReferenceImageSlots {
   characterLabels?: string[]
   styleLabel?: string
   sceneLabel?: string
@@ -303,28 +308,45 @@ function formatAntiRush(dialogue: string | undefined, language: BeatPromptLangua
 export function buildBeatReferenceLine(context: BeatPromptContext = {}, language: BeatPromptLanguage = 'zh'): string {
   const names = (context.characterLabels ?? []).map((item) => item.trim()).filter(Boolean)
   const styleName = context.styleLabel?.trim() || context.visualStyle?.trim()
+  const indexes = assignReferenceImageIndexes(context)
+  const characterTokens = formatImageTokens(indexes.characterIndexes, language)
+  const styleToken = indexes.styleIndex ? ` @image ${indexes.styleIndex}` : ''
+  const sceneToken = indexes.sceneIndex ? ` @image ${indexes.sceneIndex}` : ''
   const sceneNote =
     context.sceneLabel !== undefined
       ? language === 'en'
-        ? "Scene strictly follows the scene reference image's layout and lighting"
-        : '场景严格参考场景参考图中的空间布局与光影'
+        ? sceneToken
+          ? `Scene strictly follows the scene reference image${sceneToken}'s layout and lighting`
+          : "Scene strictly follows the scene reference image's layout and lighting"
+        : `场景严格参考场景参考图${sceneToken}${sceneToken ? ' ' : ''}中的空间布局与光影`
       : ''
+  const prevNote = indexes.prevShotIndex
+    ? language === 'en'
+      ? `previous shot reference @image ${indexes.prevShotIndex}`
+      : `上一镜参考 @image ${indexes.prevShotIndex}`
+    : ''
   if (language === 'en') {
     const character = names.length
-      ? `character appearance strictly follows the character reference image (${names.join(', ')})`
-      : 'character appearance strictly follows the character reference image and stays consistent'
+      ? `character appearance strictly follows the character reference image${characterTokens ? ` ${characterTokens}` : ''} (${names.join(', ')})`
+      : `character appearance strictly follows the character reference image${characterTokens ? ` ${characterTokens}` : ''} and stays consistent`
     const style = styleName
-      ? `visual style and color tone strictly follow the style reference image (${styleName})`
-      : 'visual style and color tone strictly follow the style reference image'
-    return sceneNote ? `${character}; ${style}; ${sceneNote}` : `${character}; ${style}`
+      ? `visual style and color tone strictly follow the style reference image${styleToken} (${styleName})`
+      : `visual style and color tone strictly follow the style reference image${styleToken}`
+    const parts = [character, style]
+    if (sceneNote) parts.push(sceneNote)
+    if (prevNote) parts.push(prevNote)
+    return parts.join('; ')
   }
   const character = names.length
-    ? `人物外观严格参考人物参考图（${names.join('、')}）`
-    : '人物外观严格参考人物参考图，保持角色外形前后一致'
+    ? `人物外观严格参考人物参考图${characterTokens ? ` ${characterTokens}` : ''}（${names.join('、')}）`
+    : `人物外观严格参考人物参考图${characterTokens ? ` ${characterTokens}` : ''}，保持角色外形前后一致`
   const style = styleName
-    ? `画面风格与色调严格参考画风参考图（${styleName}）`
-    : '画面风格与色调严格参考画风参考图'
-  return sceneNote ? `${character}，${style}，${sceneNote}` : `${character}，${style}`
+    ? `画面风格与色调严格参考画风参考图${styleToken}（${styleName}）`
+    : `画面风格与色调严格参考画风参考图${styleToken}`
+  const parts = [character, style]
+  if (sceneNote) parts.push(sceneNote)
+  if (prevNote) parts.push(prevNote)
+  return parts.join('，')
 }
 
 export function composeVideoPromptFromBeats(
