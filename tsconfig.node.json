@@ -20,5 +20,13 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "shared/**/*.ts", "src/lib/storeNormalize.ts", "src/lib/preview.ts", "src/data/mockIdeas.ts", "src/types/storyboard.ts"]
+  "include": [
+    "vite.config.ts",
+    "shared/**/*.ts",
+    "src/lib/storeNormalize.ts",
+    "src/lib/preview.ts",
+    "src/data/mockIdeas.ts",
+    "src/data/styleTemplates.ts",
+    "src/types/storyboard.ts"
+  ]
 }

@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { IdeaSidebar } from './components/IdeaSidebar'
 import { ShotCard } from './components/ShotCard'
+import { ShotLightbox } from './components/ShotLightbox'
+import { ShotSwitcherBar } from './components/ShotSwitcherBar'
+import { StoryboardRefinePanel } from './components/StoryboardRefinePanel'
+import { ReferencePanel } from './components/ReferencePanel'
 import { TimelineView } from './components/TimelineView'
 import { scrollToShot } from './lib/scroll'
 import { NewIdeaModal } from './components/NewIdeaModal'
 import { ExportModal } from './components/ExportModal'
 import { TemplateLibraryModal } from './components/TemplateLibraryModal'
 import { McpConnectModal } from './components/McpConnectModal'
+import { ModelSettingsModal } from './components/ModelSettingsModal'
+import { generateIdeaWithAiFallback } from './lib/aiClient'
+import { summarizeShot } from '../shared/ai/refineShot'
 import {
   createBlankShot,
-  createIdeaFromForm,
   reorderShots,
   totalDuration,
 } from './lib/generateStoryboard'
@@ -23,9 +29,37 @@ import {
   saveSelectedId,
   syncSharedStore,
 } from './lib/storage'
+import { applyComposedVideoPrompts, syncShotFromBeats } from '../shared/ai/shotBeats'
+import { enrichImagePrompt } from '../shared/ai/promptCanon'
+import { collectIdeaReferenceImages, ideaPromptContext, shouldAttachReferenceImages } from './lib/referenceImages'
 import { touchIdea } from './lib/storeNormalize'
 import { applyTemplateToIdea, createCustomTemplateFromIdea, findTemplate } from './lib/templates'
-import type { Idea, IdeaFilterTag, MainView, NewIdeaForm, Shot, StyleTemplate } from './types/storyboard'
+import type { Idea, IdeaFilterTag, MainView, NewIdeaForm, PromptLanguage, Shot, StyleTemplate } from './types/storyboard'
+
+const PROMPT_LANG_KEY = 'aigc-storyboard-prompt-lang-v1'
+const BOARD_MODE_KEY = 'aigc-storyboard-board-mode-v1'
+
+function loadBoardMode(): 'focus' | 'tile' {
+  try {
+    return localStorage.getItem(BOARD_MODE_KEY) === 'tile' ? 'tile' : 'focus'
+  } catch {
+    return 'focus'
+  }
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
+
+function loadPromptLang(): PromptLanguage {
+  try {
+    return localStorage.getItem(PROMPT_LANG_KEY) === 'en' ? 'en' : 'zh'
+  } catch {
+    return 'zh'
+  }
+}
 
 export default function App() {
   const [ideas, setIdeas] = useState<Idea[]>(() => loadIdeas())
@@ -34,13 +68,19 @@ export default function App() {
   const [filterTag, setFilterTag] = useState<IdeaFilterTag>('全部')
   const [search, setSearch] = useState('')
   const [mainView, setMainView] = useState<MainView>('board')
+  const [promptLang, setPromptLang] = useState<PromptLanguage>(() => loadPromptLang())
   const [highlightedShotId, setHighlightedShotId] = useState<string | null>(null)
+  const [focusedShotIndex, setFocusedShotIndex] = useState(0)
+  const [boardMode, setBoardMode] = useState<'focus' | 'tile'>(() => loadBoardMode())
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [newModalOpen, setNewModalOpen] = useState(false)
   const [newIdeaTemplateId, setNewIdeaTemplateId] = useState<string | undefined>(undefined)
   const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false)
   const [generating, setGenerating] = useState(false)
+  const [generateError, setGenerateError] = useState<string | null>(null)
   const [storageError, setStorageError] = useState<string | null>(null)
   const [syncMode, setSyncMode] = useState<'file' | 'local' | 'unknown'>('unknown')
   const [syncing, setSyncing] = useState(false)
@@ -117,22 +157,33 @@ export default function App() {
 
   const handleNewIdea = (form: NewIdeaForm) => {
     setGenerating(true)
-    window.setTimeout(() => {
-      const template = findTemplate(form.templateId, customTemplates)
-      const idea = touchIdea(createIdeaFromForm(form, template))
-      setIdeas((prev) => {
-        const next = [idea, ...prev]
-        const result = saveIdeas(next)
-        setStorageError(result.ok ? null : (result.message ?? '保存到本地失败'))
-        return next
-      })
-      setSelectedId(idea.id)
-      setMainView('board')
-      setHighlightedShotId(null)
-      setGenerating(false)
-      setNewModalOpen(false)
-      setNewIdeaTemplateId(undefined)
-    }, 900)
+    setGenerateError(null)
+    void (async () => {
+      try {
+        const template = findTemplate(form.templateId, customTemplates)
+        const result = await generateIdeaWithAiFallback(form, template)
+        const idea = touchIdea(result.idea)
+        setIdeas((prev) => {
+          const next = [idea, ...prev]
+          const saved = saveIdeas(next)
+          setStorageError(saved.ok ? null : (saved.message ?? '保存到本地失败'))
+          return next
+        })
+        setSelectedId(idea.id)
+        setMainView('board')
+        setHighlightedShotId(null)
+        setFocusedShotIndex(0)
+        setNewModalOpen(false)
+        setNewIdeaTemplateId(undefined)
+        if (result.source === 'mock' && result.warning) {
+          setStorageError(result.warning)
+        }
+      } catch (error) {
+        setGenerateError(error instanceof Error ? error.message : '分镜生成失败')
+      } finally {
+        setGenerating(false)
+      }
+    })()
   }
 
   const handleReset = () => {
@@ -140,6 +191,7 @@ export default function App() {
     commitIdeas(fresh)
     setSelectedId(fresh[0]?.id ?? null)
     setHighlightedShotId(null)
+    setFocusedShotIndex(0)
     setFilterTag('全部')
     setSearch('')
     setMainView('board')
@@ -158,8 +210,12 @@ export default function App() {
     const shots = reorderShots(selected.shots)
     updateIdea(selected.id, (idea) => ({
       ...idea,
-      shots: [...shots, createBlankShot(shots.length, selectedTemplate)],
+      shots: [
+        ...shots,
+        createBlankShot(shots.length, selectedTemplate, ideaPromptContext(selected)),
+      ],
     }))
+    setFocusedShotIndex(shots.length)
   }
 
   const moveShot = (shotId: string, direction: -1 | 1) => {
@@ -178,19 +234,52 @@ export default function App() {
 
   const deleteShot = (shotId: string) => {
     if (!selected || selected.shots.length <= 1) return
+    const remaining = selected.shots.filter((shot) => shot.id !== shotId)
     updateIdea(selected.id, (idea) => ({
       ...idea,
       shots: reorderShots(idea.shots.filter((shot) => shot.id !== shotId)),
     }))
+    setFocusedShotIndex((current) => Math.max(0, Math.min(current, remaining.length - 1)))
   }
+
+  const sortedShots = useMemo(() => (selected ? reorderShots(selected.shots) : []), [selected])
+  const safeFocusedIndex = sortedShots.length ? Math.min(focusedShotIndex, sortedShots.length - 1) : 0
+
+  const selectShotIndex = useCallback((index: number, scroll = boardMode === 'tile') => {
+    const shot = sortedShots[index]
+    if (!shot) return
+    setFocusedShotIndex(index)
+    setHighlightedShotId(shot.id)
+    setMainView('board')
+    if (scroll) {
+      window.requestAnimationFrame(() => scrollToShot(shot.id))
+    }
+    window.setTimeout(() => {
+      setHighlightedShotId((current) => (current === shot.id ? null : current))
+    }, 1600)
+  }, [boardMode, sortedShots])
 
   const jumpToShot = (shotId: string) => {
-    setHighlightedShotId(shotId)
-    setMainView('board')
-    window.requestAnimationFrame(() => scrollToShot(shotId))
+    const index = sortedShots.findIndex((shot) => shot.id === shotId)
+    if (index >= 0) selectShotIndex(index, true)
   }
 
-  const sortedShots = selected ? reorderShots(selected.shots) : []
+  const jumpToShotIndex = (index: number) => {
+    selectShotIndex(index, boardMode === 'tile')
+  }
+
+  useEffect(() => {
+    if (!selected || mainView !== 'board' || lightboxIndex !== null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      if (isTypingTarget(event.target)) return
+      event.preventDefault()
+      if (event.key === 'ArrowLeft') selectShotIndex(safeFocusedIndex - 1)
+      else selectShotIndex(safeFocusedIndex + 1)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selected, mainView, lightboxIndex, safeFocusedIndex, selectShotIndex])
 
   return (
     <div className="flex h-full min-h-screen bg-workspace text-ink">
@@ -204,6 +293,7 @@ export default function App() {
         onSelect={(id) => {
           setSelectedId(id)
           setHighlightedShotId(null)
+          setFocusedShotIndex(0)
         }}
         onNewIdea={() => openNewIdea()}
         onOpenTemplates={() => setTemplateLibraryOpen(true)}
@@ -222,6 +312,32 @@ export default function App() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex border border-line bg-[#fffaf2] p-0.5" role="group" aria-label="提示词语言">
+              <button
+                type="button"
+                onClick={() => {
+                  setPromptLang('zh')
+                  localStorage.setItem(PROMPT_LANG_KEY, 'zh')
+                }}
+                className={`px-3 py-1.5 text-xs transition ${
+                  promptLang === 'zh' ? 'bg-accent text-[#fff8ef]' : 'text-muted hover:text-ink'
+                }`}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPromptLang('en')
+                  localStorage.setItem(PROMPT_LANG_KEY, 'en')
+                }}
+                className={`px-3 py-1.5 text-xs transition ${
+                  promptLang === 'en' ? 'bg-accent text-[#fff8ef]' : 'text-muted hover:text-ink'
+                }`}
+              >
+                EN
+              </button>
+            </div>
             <div className="flex border border-line bg-[#fffaf2] p-0.5">
               <button
                 type="button"
@@ -251,6 +367,13 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setModelSettingsOpen(true)}
+              className="border border-line px-4 py-2 text-sm text-ink hover:border-accent"
+            >
+              模型设置
+            </button>
+            <button
+              type="button"
               onClick={() => setMcpOpen(true)}
               className="border border-line px-4 py-2 text-sm text-ink hover:border-accent"
             >
@@ -266,6 +389,21 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {selected && mainView === 'board' && (
+          <ShotSwitcherBar
+            shotCount={sortedShots.length}
+            currentIndex={safeFocusedIndex}
+            mode={boardMode}
+            onPrev={() => selectShotIndex(safeFocusedIndex - 1)}
+            onNext={() => selectShotIndex(safeFocusedIndex + 1)}
+            onSelect={(index) => selectShotIndex(index)}
+            onModeChange={(mode) => {
+              setBoardMode(mode)
+              localStorage.setItem(BOARD_MODE_KEY, mode)
+            }}
+          />
+        )}
 
         <div className="flex-1 overflow-y-auto p-6">
           {!selected ? (
@@ -287,25 +425,94 @@ export default function App() {
               <div className="border border-line bg-surface p-4">
                 <IdeaMeta idea={selected} onOpenTemplates={() => setTemplateLibraryOpen(true)} />
               </div>
-              {sortedShots.map((shot, index) => (
-                <ShotCard
-                  key={shot.id}
-                  shot={shot}
-                  index={index}
-                  highlighted={shot.id === highlightedShotId}
-                  ideaTitle={selected.title}
-                  visualStyle={selected.visualStyle}
-                  tags={selected.tags}
-                  previewTint={selectedTemplate?.previewTint}
-                  onChange={(next) => updateShot(shot.id, next)}
-                  onMoveUp={() => moveShot(shot.id, -1)}
-                  onMoveDown={() => moveShot(shot.id, 1)}
-                  onDelete={() => deleteShot(shot.id)}
-                  canMoveUp={index > 0}
-                  canMoveDown={index < sortedShots.length - 1}
-                  canDelete={sortedShots.length > 1}
-                />
-              ))}
+              <ReferencePanel
+                idea={selected}
+                onChange={(updater) =>
+                  updateIdea(selected.id, (idea) => {
+                    const next = updater(idea)
+                    const refsChanged =
+                      JSON.stringify(idea.characterRefs ?? []) !== JSON.stringify(next.characterRefs ?? []) ||
+                      (idea.styleRef?.imageUrl || '') !== (next.styleRef?.imageUrl || '') ||
+                      (idea.styleRef?.label || '') !== (next.styleRef?.label || '') ||
+                      (idea.sceneRef?.imageUrl || '') !== (next.sceneRef?.imageUrl || '') ||
+                      (idea.sceneRef?.label || '') !== (next.sceneRef?.label || '')
+                    if (!refsChanged) return next
+                    const shots = [...next.shots].sort((a, b) => a.order - b.order)
+                    return {
+                      ...next,
+                      shots: shots.map((shot, index) => {
+                        const context = ideaPromptContext(next, shot, shots[index - 1])
+                        const recomposed = applyComposedVideoPrompts(syncShotFromBeats(shot), context)
+                        return {
+                          ...recomposed,
+                          imagePrompt: enrichImagePrompt(recomposed.imagePrompt, context, 'zh'),
+                          imagePromptEn: recomposed.imagePromptEn
+                            ? enrichImagePrompt(recomposed.imagePromptEn, context, 'en')
+                            : recomposed.imagePromptEn,
+                        }
+                      }),
+                    }
+                  })
+                }
+              />
+              <StoryboardRefinePanel
+                key={selected.id}
+                idea={selected}
+                shots={sortedShots}
+                characterLabels={ideaPromptContext(selected).characterLabels}
+                styleLabel={ideaPromptContext(selected).styleLabel}
+                sceneLabel={ideaPromptContext(selected).sceneLabel}
+                characterRefCount={ideaPromptContext(selected).characterRefCount}
+                styleRefEnabled={ideaPromptContext(selected).styleRefEnabled}
+                sceneRefEnabled={ideaPromptContext(selected).sceneRefEnabled}
+                onApply={({ shots, visualStyle }) =>
+                  updateIdea(selected.id, (idea) => ({
+                    ...idea,
+                    visualStyle: visualStyle?.trim() || idea.visualStyle,
+                    shots,
+                  }))
+                }
+              />
+              {(boardMode === 'focus' ? sortedShots.filter((_, index) => index === safeFocusedIndex) : sortedShots).map(
+                (shot) => {
+                  const index = sortedShots.findIndex((item) => item.id === shot.id)
+                  return (
+                    <ShotCard
+                      key={shot.id}
+                      shot={shot}
+                      index={index}
+                      highlighted={shot.id === highlightedShotId || (boardMode === 'tile' && index === safeFocusedIndex)}
+                      ideaId={selected.id}
+                      ideaTitle={selected.title}
+                      visualStyle={selected.visualStyle}
+                      tags={selected.tags}
+                      previewTint={selectedTemplate?.previewTint}
+                      attachReferenceImages={shouldAttachReferenceImages(selected)}
+                      referenceImages={collectIdeaReferenceImages(selected)}
+                      promptLang={promptLang}
+                      onPromptLangChange={(language) => {
+                        setPromptLang(language)
+                        localStorage.setItem(PROMPT_LANG_KEY, language)
+                      }}
+                      prevShot={sortedShots[index - 1] ?? null}
+                      prevShotSummary={summarizeShot(sortedShots[index - 1])}
+                      nextShotSummary={summarizeShot(sortedShots[index + 1])}
+                      onChange={(next) => updateShot(shot.id, next)}
+                      onMoveUp={() => moveShot(shot.id, -1)}
+                      onMoveDown={() => moveShot(shot.id, 1)}
+                      onDelete={() => deleteShot(shot.id)}
+                      onPrevShot={() => jumpToShotIndex(index - 1)}
+                      onNextShot={() => jumpToShotIndex(index + 1)}
+                      onOpenLightbox={() => setLightboxIndex(index)}
+                      canMoveUp={index > 0}
+                      canMoveDown={index < sortedShots.length - 1}
+                      canDelete={sortedShots.length > 1}
+                      canPrevShot={index > 0}
+                      canNextShot={index < sortedShots.length - 1}
+                    />
+                  )
+                },
+              )}
               <button
                 type="button"
                 onClick={addShot}
@@ -322,12 +529,14 @@ export default function App() {
         key={newModalOpen ? `new-idea-open-${newIdeaTemplateId ?? 'none'}` : 'new-idea-closed'}
         open={newModalOpen}
         generating={generating}
+        error={generateError}
         templates={customTemplates}
         initialTemplateId={newIdeaTemplateId}
         onClose={() => {
           if (!generating) {
             setNewModalOpen(false)
             setNewIdeaTemplateId(undefined)
+            setGenerateError(null)
           }
         }}
         onSubmit={handleNewIdea}
@@ -357,6 +566,7 @@ export default function App() {
           persistCustomTemplates(customTemplates.filter((item) => item.id !== templateId))
         }}
       />
+      <ModelSettingsModal open={modelSettingsOpen} onClose={() => setModelSettingsOpen(false)} />
       <McpConnectModal
         open={mcpOpen}
         syncMode={syncMode}
@@ -372,6 +582,21 @@ export default function App() {
         idea={selected}
         onClose={() => setExportOpen(false)}
       />
+      {selected && lightboxIndex !== null && (
+        <ShotLightbox
+          shots={sortedShots}
+          index={lightboxIndex}
+          visualStyle={selected.visualStyle}
+          tags={selected.tags}
+          previewTint={selectedTemplate?.previewTint}
+          onClose={() => setLightboxIndex(null)}
+          onChangeIndex={(next) => {
+            setLightboxIndex(next)
+            const shot = sortedShots[next]
+            if (shot) selectShotIndex(next, boardMode === 'tile')
+          }}
+        />
+      )}
     </div>
   )
 }

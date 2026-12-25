@@ -1,4 +1,8 @@
-import type { CameraMove, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
+import type { CameraMove, CharacterRef, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
+import { characterCastLabels, normalizeCharacterCast } from '../../shared/ai/characterCast'
+import { planShotDialogue } from '../../shared/ai/dialoguePacing'
+import { enrichShotPrompts } from '../../shared/ai/promptCanon'
+import { deriveBeatsFromShot } from '../../shared/ai/shotBeats'
 import { applyTemplateKeywords } from './templates'
 
 const scales: ShotScale[] = ['远景', '中景', '特写', '全景', '近景', '远景']
@@ -15,11 +19,21 @@ function distributeDurations(total: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => base + (i < rest ? 1 : 0))
 }
 
+function speakerName(form: NewIdeaForm): string {
+  return characterCastLabels(form.characterRefs)[0] || '角色'
+}
+
+function boundCharacterRefs(form: NewIdeaForm): CharacterRef[] | undefined {
+  const refs = normalizeCharacterCast(form.characterRefs)
+  return refs.length ? refs : undefined
+}
+
 function pickTemplates(form: NewIdeaForm) {
   const styleHint = form.visualStyle || 'cinematic'
   const tagHint = form.tags.join(', ') || 'short video'
   const isAcg = form.tags.includes('ACG')
   const isMv = form.tags.includes('MV')
+  const speaker = speakerName(form)
 
   const subject = isAcg ? '角色与情绪' : isMv ? '节奏与舞台' : '产品与卖点'
   const look = form.visualStyle
@@ -33,80 +47,150 @@ function pickTemplates(form: NewIdeaForm) {
   return [
     {
       scene: `开场建立镜头：用「${form.visualStyle}」交代世界观，突出${subject}，氛围克制留白。（本地模拟生成 · 示例）`,
-      image: `establishing shot, ${look}, ${styleHint}, ${tagHint}, high detail, dramatic lighting --ar 16:9`,
-      video: `slow cinematic reveal, gentle camera move, atmospheric intro, 24fps`,
-      sub: `「${form.title}」— 开场`,
+      image: `开场建立镜头，${look}，${styleHint}，${tagHint}，高细节，戏剧光 --ar 16:9`,
+      video: `缓慢揭示世界观，镜头轻移，气氛克制，24fps`,
+      sub: `1-3s: 旁白沉稳说“${form.title}”，口型与台词同步`,
     },
     {
       scene: `情节推进：主体与环境发生互动，强调材质、光影与空间层次。（本地模拟生成 · 示例）`,
-      image: `medium shot, ${look}, ${styleHint}, interaction beat, rich textures --ar 16:9`,
-      video: `tracking or pan move, focus pull, story beat progression`,
-      sub: '情绪递进 · 第二幕',
+      image: `中景，${look}，${styleHint}，互动推进，材质丰富 --ar 16:9`,
+      video: `跟移或摇镜，焦点转换，情节继续推进`,
+      sub: `2-4s: ${speaker}轻声说“再往前一步，事情就不一样了。”，口型与台词同步`,
     },
     {
       scene: `细节特写：关键道具、表情或卖点被放大，对比度略拉高。（本地模拟生成 · 示例）`,
-      image: `close-up detail, ${look}, ${styleHint}, shallow depth of field, accent highlight --ar 16:9`,
-      video: `static or micro push-in, emphasis on hero detail, beat hold`,
-      sub: '抓住观众注意力的瞬间',
+      image: `细节特写，${look}，${styleHint}，浅景深，重点高光 --ar 16:9`,
+      video: `固定或微推，强调关键细节并停顿`,
+      sub: `1-3s: ${speaker}低声说“就是现在。”，口型与台词同步`,
     },
     {
       scene: `高潮画面：动作、情感或品牌信息集中释放，可加入粒子或光效。（本地模拟生成 · 示例）`,
-      image: `dynamic hero frame, ${look}, ${styleHint}, particles or light streaks, epic composition --ar 16:9`,
-      video: `faster motion, orbit or push, sync to imagined chorus or downbeat`,
-      sub: '高潮 · 核心信息点',
+      image: `高潮主画面，${look}，${styleHint}，粒子或光轨，史诗构图 --ar 16:9`,
+      video: `动作加快，环绕或推进，对齐情绪高点`,
+      sub: `2-5s: ${speaker}提高声音说“我不会再退回去。”，口型与台词同步`,
     },
     {
       scene: `收束转场：从高潮回落至平静，引导观众情绪落地。（本地模拟生成 · 示例）`,
-      image: `wide calm frame, ${look}, ${styleHint}, soft gradient sky or minimal backdrop --ar 16:9`,
-      video: `pull back or drift, decelerate motion, breathing room`,
-      sub: '余韵 · 过渡',
+      image: `平静全景，${look}，${styleHint}，柔和渐变或极简背景 --ar 16:9`,
+      video: `拉远或缓移，动作减速，留出呼吸感`,
+      sub: '1-3s: 无台词，仅环境音',
     },
     {
       scene: `落版：标题、口号或演职表安全区，保持平台可读性。（本地模拟生成 · 示例）`,
-      image: `end card typography, ${look}, ${styleHint}, clean layout, brand lockup --ar 16:9`,
-      video: `hold end slate 2s, subtle fade, safe margins for social crop`,
-      sub: '【完 · 可替换为真实文案】',
+      image: `落版字幕，${look}，${styleHint}，干净排版，品牌锁定 --ar 16:9`,
+      video: `落版停留，轻微淡出，保留平台安全边`,
+      sub: '1-3s: 无台词，仅环境音',
     },
   ]
 }
 
 export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTemplate): Shot[] {
-  const count = 4 + Math.floor(Math.random() * 3)
-  const durations = distributeDurations(form.targetDurationSec, count)
+  const plannedCount = form.shotCount ?? form.plan?.shotCount
+  const count =
+    typeof plannedCount === 'number' && plannedCount > 0
+      ? Math.max(1, Math.min(12, Math.round(plannedCount)))
+      : 4 + Math.floor(Math.random() * 3)
+  const plannedDurations = form.plan?.shots.map((shot) => shot.durationSec)
+  const durations =
+    plannedDurations && plannedDurations.length === count
+      ? plannedDurations.map((item) => Math.max(1, Math.round(item) || 1))
+      : distributeDurations(form.targetDurationSec, count)
   const templates = pickTemplates(form)
+  const concept = form.concept?.trim()
 
   return Array.from({ length: count }, (_, i) => {
     const template = templates[Math.min(i, templates.length - 1)]
+    const planShot = form.plan?.shots[i]
     const recommended = styleTemplate?.recommendedShots[i % (styleTemplate.recommendedShots.length || 1)]
     const imagePrompt = styleTemplate
       ? applyTemplateKeywords(template.image, styleTemplate.imagePromptKeywords)
       : template.image
-    const videoPrompt = styleTemplate
-      ? applyTemplateKeywords(template.video, styleTemplate.videoPromptKeywords)
-      : template.video
+    const sceneDescription = planShot?.visual
+      ? `${planShot.stage}：${planShot.visual}`
+      : concept
+        ? `${template.scene} 围绕「${concept}」展开。`
+        : template.scene
+    const plannedDialogue = planShot ? planShotDialogue(planShot) : ''
+    const subtitle = plannedDialogue
+      ? /无台词/.test(plannedDialogue) && !/[“"「『].+[”"」』]/.test(plannedDialogue)
+        ? '无台词，仅环境音'
+        : plannedDialogue
+      : template.sub
+    const durationSec = durations[i]
+    const scale = recommended?.scale ?? scales[i % scales.length]
+    const cameraMove = recommended?.cameraMove ?? moves[i % moves.length]
+    const scene = sceneDescription.replace(/（.*?）/g, '').trim()
+    const beats = deriveBeatsFromShot({
+      scale,
+      cameraMove,
+      durationSec,
+      sceneDescription: scene,
+      subtitle,
+    })
+    const enriched = enrichShotPrompts(
+      {
+        id: uid(),
+        order: i,
+        scale,
+        cameraMove,
+        durationSec,
+        sceneDescription,
+        imagePrompt,
+        videoPrompt: '',
+        imagePromptEn: '',
+        videoPromptEn: '',
+        subtitle,
+        audio: i % 2 === 0 ? '环境底噪与衣料摩擦声' : '脚步与空间混响',
+        beats,
+      },
+      {
+        visualStyle: form.visualStyle,
+        characterLabels: characterCastLabels(form.characterRefs),
+        characterRefCount: (form.characterRefs ?? []).filter((item) => item.imageUrl?.trim()).length,
+        allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
+      },
+    )
+    if (!styleTemplate) return enriched
     return {
-      id: uid(),
-      order: i,
-      scale: recommended?.scale ?? scales[i % scales.length],
-      cameraMove: recommended?.cameraMove ?? moves[i % moves.length],
-      durationSec: durations[i],
-      sceneDescription: template.scene,
-      imagePrompt,
-      videoPrompt,
-      subtitle: template.sub,
+      ...enriched,
+      imagePrompt: applyTemplateKeywords(enriched.imagePrompt, styleTemplate.imagePromptKeywords),
+      videoPrompt: applyTemplateKeywords(enriched.videoPrompt, styleTemplate.videoPromptKeywords),
+      imagePromptEn: enriched.imagePromptEn
+        ? applyTemplateKeywords(enriched.imagePromptEn, styleTemplate.imagePromptKeywords)
+        : enriched.imagePromptEn,
+      videoPromptEn: enriched.videoPromptEn
+        ? applyTemplateKeywords(enriched.videoPromptEn, styleTemplate.videoPromptKeywords)
+        : enriched.videoPromptEn,
     }
   })
 }
 
 export function createIdeaFromForm(form: NewIdeaForm, styleTemplate?: StyleTemplate): Idea {
   const tags: IdeaTag[] = form.tags.length ? form.tags : ['短视频']
+  return createIdeaFromShots(form, generateShotsFromForm({ ...form, tags }, styleTemplate), styleTemplate)
+}
+
+export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTemplate?: StyleTemplate): Idea {
+  const tags: IdeaTag[] = form.tags.length ? form.tags : ['短视频']
+  const characterRefs = boundCharacterRefs(form)
+  const characterLabels = characterCastLabels(characterRefs)
   return {
     id: uid(),
-    title: form.title.trim() || '未命名点子',
+    title: form.title.trim() || form.plan?.title?.trim() || form.concept?.trim().slice(0, 18) || '未命名点子',
     tags,
     visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle || '电影感写实',
     targetDurationSec: form.targetDurationSec,
-    shots: generateShotsFromForm({ ...form, tags }, styleTemplate),
+    shots: shots.map((shot, index) =>
+      enrichShotPrompts(
+        { ...shot, order: index },
+        {
+          visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle,
+          characterLabels,
+          characterRefCount: characterRefs?.length ?? 0,
+          allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
+        },
+      ),
+    ),
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     isExample: false,
@@ -115,6 +199,9 @@ export function createIdeaFromForm(form: NewIdeaForm, styleTemplate?: StyleTempl
     appliedTemplateKeywords: styleTemplate
       ? { image: styleTemplate.imagePromptKeywords, video: styleTemplate.videoPromptKeywords }
       : undefined,
+    characterRefs,
+    characterRefImage: characterRefs?.[0]?.imageUrl,
+    attachReferenceImages: characterRefs?.length ? true : undefined,
   }
 }
 
@@ -129,19 +216,64 @@ export function totalDuration(shots: Shot[]): number {
   return shots.reduce((sum, shot) => sum + shot.durationSec, 0)
 }
 
-export function createBlankShot(order: number, styleTemplate?: StyleTemplate): Shot {
+export function createBlankShot(
+  order: number,
+  styleTemplate?: StyleTemplate,
+  references?: { characterLabels?: string[]; styleLabel?: string; sceneLabel?: string; visualStyle?: string },
+): Shot {
   const recommended = styleTemplate?.recommendedShots[order % (styleTemplate.recommendedShots.length || 1)]
-  const imagePrompt = 'new shot, cinematic, detailed subject, dramatic lighting --ar 16:9'
-  const videoPrompt = 'static shot, gentle ambient motion, 24fps'
+  const imagePrompt = '新镜头，电影感，主体清晰，戏剧光 --ar 16:9'
+  const enriched = enrichShotPrompts(
+    {
+      id: uid(),
+      order,
+      scale: recommended?.scale ?? '中景',
+      cameraMove: recommended?.cameraMove ?? '固定',
+      durationSec: 5,
+      sceneDescription: '新镜头画面描述…',
+      imagePrompt,
+      videoPrompt: '',
+      imagePromptEn: '',
+      videoPromptEn: '',
+      subtitle: '0-5s: 无台词，仅环境音',
+      audio: '',
+      beats: [
+        {
+          id: `${uid()}-b1`,
+          startSec: 0,
+          endSec: 2,
+          shotType: recommended?.scale ?? '中景',
+          cameraMove: recommended?.cameraMove ?? '固定',
+          action: '新镜头先交代空间与主体位置。',
+          dialogue: '无台词，仅环境音',
+        },
+        {
+          id: `${uid()}-b2`,
+          startSec: 2,
+          endSec: 5,
+          shotType: '近景',
+          cameraMove: '推镜',
+          action: '镜头靠近主体，停在可继续编辑的结束构图。',
+        },
+      ],
+    },
+    {
+      visualStyle: references?.visualStyle || styleTemplate?.visualStyle,
+      characterLabels: references?.characterLabels,
+      styleLabel: references?.styleLabel,
+      sceneLabel: references?.sceneLabel,
+    },
+  )
+  if (!styleTemplate) return enriched
   return {
-    id: uid(),
-    order,
-    scale: recommended?.scale ?? '中景',
-    cameraMove: recommended?.cameraMove ?? '固定',
-    durationSec: 5,
-    sceneDescription: '新镜头画面描述…',
-    imagePrompt: styleTemplate ? applyTemplateKeywords(imagePrompt, styleTemplate.imagePromptKeywords) : imagePrompt,
-    videoPrompt: styleTemplate ? applyTemplateKeywords(videoPrompt, styleTemplate.videoPromptKeywords) : videoPrompt,
-    subtitle: '',
+    ...enriched,
+    imagePrompt: applyTemplateKeywords(enriched.imagePrompt, styleTemplate.imagePromptKeywords),
+    videoPrompt: applyTemplateKeywords(enriched.videoPrompt, styleTemplate.videoPromptKeywords),
+    imagePromptEn: enriched.imagePromptEn
+      ? applyTemplateKeywords(enriched.imagePromptEn, styleTemplate.imagePromptKeywords)
+      : enriched.imagePromptEn,
+    videoPromptEn: enriched.videoPromptEn
+      ? applyTemplateKeywords(enriched.videoPromptEn, styleTemplate.videoPromptKeywords)
+      : enriched.videoPromptEn,
   }
 }

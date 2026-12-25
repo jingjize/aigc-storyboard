@@ -13,6 +13,7 @@ import {
   readIdeasResource,
   readTemplatesResource,
   saveCustomTemplate,
+  updateIdea,
   updateShot,
 } from './operations'
 
@@ -28,7 +29,23 @@ const shotInputSchema = z.object({
   sceneDescription: z.string().optional(),
   imagePrompt: z.string().optional(),
   videoPrompt: z.string().optional(),
+  imagePromptEn: z.string().optional(),
+  videoPromptEn: z.string().optional(),
   subtitle: z.string().optional(),
+  audio: z.string().optional(),
+  beats: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        startSec: z.number(),
+        endSec: z.number(),
+        shotType: z.string(),
+        cameraMove: z.string(),
+        action: z.string(),
+        dialogue: z.string().optional(),
+      }),
+    )
+    .optional(),
 })
 
 function jsonResult(data: unknown) {
@@ -98,9 +115,24 @@ function createServer() {
         title: z.string().min(1).describe('点子标题'),
         tags: z.array(ideaTagSchema).optional(),
         visualStyle: z.string().optional(),
-        targetDurationSec: z.number().int().min(15).max(180).optional(),
+        targetDurationSec: z.number().int().min(1).max(180).optional(),
+        shotCount: z.number().int().min(1).max(12).optional().describe('期望分镜数量，最少 1 镜'),
         templateId: z.string().optional().describe('风格模板 ID，例如 live2d、plush-doll'),
-        shots: z.array(shotInputSchema).optional().describe('可选精细分镜；不传则本地模拟生成 4–6 镜'),
+        shots: z.array(shotInputSchema).optional().describe('可选精细分镜；不传则按 shotCount 或本地模拟生成'),
+        characterRefs: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              label: z.string().optional(),
+              name: z.string().optional(),
+              note: z.string().optional(),
+              imageUrl: z.string(),
+            }),
+          )
+          .optional(),
+        sceneRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        styleRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        attachReferenceImages: z.boolean().optional(),
       },
     },
     async (args) => {
@@ -127,12 +159,48 @@ function createServer() {
         sceneDescription: z.string().optional(),
         imagePrompt: z.string().optional(),
         videoPrompt: z.string().optional(),
+        imagePromptEn: z.string().optional(),
+        videoPromptEn: z.string().optional(),
         subtitle: z.string().optional(),
+        usePrevShotRef: z.boolean().optional().describe('第 2 镜起是否在生图时参考上一镜画面'),
       },
     },
     async (args) => {
       try {
         return jsonResult(updateShot(args))
+      } catch (error) {
+        return errorResult(error)
+      }
+    },
+  )
+
+  server.registerTool(
+    'update_idea',
+    {
+      title: '更新点子参考图 / Update idea references',
+      description:
+        '更新点子级人物参考图、场景参考图、画面风格参考图，以及是否在生图时附带参考图。Update idea-level character, scene, and style reference images.',
+      inputSchema: {
+        ideaId: z.string().min(1),
+        characterRefs: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              label: z.string().optional(),
+              name: z.string().optional(),
+              note: z.string().optional(),
+              imageUrl: z.string(),
+            }),
+          )
+          .optional(),
+        sceneRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        styleRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
+        attachReferenceImages: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        return jsonResult(updateIdea(args))
       } catch (error) {
         return errorResult(error)
       }
@@ -153,6 +221,8 @@ function createServer() {
         sceneDescription: z.string().optional(),
         imagePrompt: z.string().optional(),
         videoPrompt: z.string().optional(),
+        imagePromptEn: z.string().optional(),
+        videoPromptEn: z.string().optional(),
         subtitle: z.string().optional(),
       },
     },
@@ -190,7 +260,7 @@ function createServer() {
     {
       title: '列出风格模板 / List templates',
       description:
-        '列出全部内置与自定义风格模板，包括赛璐珞卡通动画、3D 写实、毛绒玩偶、Live2D、水彩绘本、赛博霓虹 MV。List built-in and custom style templates.',
+        '列出全部内置与自定义风格模板，包括赛璐珞卡通动画、3D 写实、毛绒玩偶、Live2D、水彩绘本、赛博霓虹 MV、实拍+2D破次元。List built-in and custom style templates.',
       inputSchema: {},
     },
     async () => {

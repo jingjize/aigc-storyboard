@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { migrateStoreAssets } from './assets'
 import { createInitialStore, normalizeStore, type StoryboardStore } from '../src/lib/storeNormalize'
 
 export type { StoryboardStore }
@@ -13,7 +14,11 @@ export function readSharedStore(): StoryboardStore {
   try {
     const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
     const normalized = normalizeStore(parsed)
-    if (normalized) return normalized
+    if (normalized) {
+      const migrated = migrateStoreAssets(normalized)
+      if (migrated.changed) return writeSharedStore(migrated.store)
+      return migrated.store
+    }
   } catch {
     /* missing or invalid file falls through to initialization */
   }
@@ -24,9 +29,10 @@ export function readSharedStore(): StoryboardStore {
 
 export function writeSharedStore(store: StoryboardStore): StoryboardStore {
   const filePath = getStoryboardDataPath()
+  const migrated = migrateStoreAssets(store)
   const next: StoryboardStore = {
-    ideas: store.ideas,
-    customTemplates: store.customTemplates,
+    ideas: migrated.store.ideas,
+    customTemplates: migrated.store.customTemplates,
     updatedAt: store.updatedAt || new Date().toISOString(),
   }
   mkdirSync(dirname(filePath), { recursive: true })
