@@ -115,9 +115,10 @@ function createServer() {
         title: z.string().min(1).describe('点子标题'),
         tags: z.array(ideaTagSchema).optional(),
         visualStyle: z.string().optional(),
-        targetDurationSec: z.number().int().min(15).max(180).optional(),
+        targetDurationSec: z.number().int().min(1).max(180).optional(),
+        shotCount: z.number().int().min(1).max(12).optional().describe('期望分镜数量，最少 1 镜'),
         templateId: z.string().optional().describe('风格模板 ID，例如 live2d、plush-doll'),
-        shots: z.array(shotInputSchema).optional().describe('可选精细分镜；不传则本地模拟生成 4–6 镜'),
+        shots: z.array(shotInputSchema).optional().describe('可选精细分镜；不传则按 shotCount 或本地模拟生成'),
         characterRefs: z
           .array(
             z.object({

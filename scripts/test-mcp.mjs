@@ -187,6 +187,41 @@ if (!jsonText.includes('usePrevShotRef')) {
   throw new Error('json export missing usePrevShotRef')
 }
 
+const oneShot = parseTool(
+  await client.callTool({
+    name: 'create_idea',
+    arguments: {
+      title: '一秒转身',
+      targetDurationSec: 1,
+      shotCount: 1,
+      visualStyle: '水彩绘本',
+    },
+  }),
+)
+if (oneShot.idea.shots.length !== 1) throw new Error(`create_idea should allow shotCount=1, got ${oneShot.idea.shots.length}`)
+if (oneShot.idea.targetDurationSec !== 1) throw new Error(`create_idea should allow targetDurationSec=1, got ${oneShot.idea.targetDurationSec}`)
+if (oneShot.idea.shots[0].durationSec !== 1) throw new Error(`create_idea one-shot duration should be 1s, got ${oneShot.idea.shots[0].durationSec}`)
+const oneBeat = oneShot.idea.shots[0].beats?.[0]
+if (!oneBeat || oneBeat.startSec !== 0 || oneBeat.endSec !== 1) {
+  throw new Error(`create_idea 1s shot should have a legal 0-1s beat: ${JSON.stringify(oneShot.idea.shots[0].beats)}`)
+}
+
+const oneShotUpdated = parseTool(
+  await client.callTool({
+    name: 'update_shot',
+    arguments: {
+      ideaId: oneShot.idea.id,
+      shotIndex: 0,
+      durationSec: 1,
+    },
+  }),
+)
+if (oneShotUpdated.shot.durationSec !== 1) throw new Error('update_shot should keep durationSec=1')
+const updatedBeat = oneShotUpdated.shot.beats?.[0]
+if (!updatedBeat || updatedBeat.startSec !== 0 || updatedBeat.endSec !== 1) {
+  throw new Error(`update_shot 1s beat should stay 0-1s: ${JSON.stringify(oneShotUpdated.shot.beats)}`)
+}
+
 if (!existsSync(dataPath)) throw new Error('MCP server did not write .storyboard-data.json')
 const persisted = JSON.parse(readFileSync(dataPath, 'utf8'))
 if (!persisted.ideas?.some((idea) => idea.id === created.idea.id && idea.templateName === '毛绒玩偶')) {

@@ -79,6 +79,7 @@ export function normalizeIdeas(ideas: Idea[]): Idea[] {
           ? idea.appliedTemplateKeywords
           : undefined,
       updatedAt: typeof idea.updatedAt === 'string' ? idea.updatedAt : idea.createdAt,
+      targetDurationSec: Math.max(1, Math.round(idea.targetDurationSec) || 1),
       shots: Array.isArray(idea.shots)
         ? idea.shots.map((shot) => {
             const normalized = normalizeShot(shot)

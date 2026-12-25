@@ -30,7 +30,7 @@ export function suggestShotCount(targetDurationSec: number): number {
 export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ role: 'system' | 'user'; content: string }> {
   const shotCount =
     typeof input.shotCount === 'number' && input.shotCount > 0
-      ? Math.max(3, Math.min(12, Math.round(input.shotCount)))
+      ? Math.max(1, Math.min(12, Math.round(input.shotCount)))
       : input.plan?.shotCount || suggestShotCount(input.targetDurationSec)
   const planBlock = input.plan?.shots?.length
     ? [

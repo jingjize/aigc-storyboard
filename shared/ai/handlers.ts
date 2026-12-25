@@ -357,11 +357,11 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
     const visualStyle = typeof body.visualStyle === 'string' && body.visualStyle.trim() ? body.visualStyle.trim() : '电影感写实'
     const shotCount =
       typeof body.shotCount === 'number' && body.shotCount > 0
-        ? Math.round(body.shotCount)
+        ? Math.max(1, Math.min(12, Math.round(body.shotCount)))
         : plan?.shotCount
     const targetDurationSec =
       typeof body.targetDurationSec === 'number' && body.targetDurationSec > 0
-        ? body.targetDurationSec
+        ? Math.max(1, Math.round(body.targetDurationSec))
         : plan?.targetDurationSec || 30
     const store = readSharedStore()
     const template = findTemplate(typeof body.templateId === 'string' ? body.templateId : undefined, store.customTemplates)

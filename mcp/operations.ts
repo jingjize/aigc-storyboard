@@ -87,7 +87,10 @@ function normalizeIncomingShot(input: Partial<Shot>, order: number, template?: S
     order,
     scale,
     cameraMove,
-    durationSec: typeof input.durationSec === 'number' && input.durationSec > 0 ? input.durationSec : blank.durationSec,
+    durationSec:
+      typeof input.durationSec === 'number' && input.durationSec > 0
+        ? Math.max(1, Math.round(input.durationSec))
+        : blank.durationSec,
     sceneDescription:
       typeof input.sceneDescription === 'string' && input.sceneDescription ? input.sceneDescription : blank.sceneDescription,
     imagePrompt,
@@ -172,6 +175,7 @@ export function createIdea(input: {
   tags?: IdeaTag[]
   visualStyle?: string
   targetDurationSec?: number
+  shotCount?: number
   templateId?: string
   shots?: Array<Partial<Shot>>
   characterRefs?: CharacterRef[]
@@ -189,7 +193,11 @@ export function createIdea(input: {
     title: input.title,
     tags: tags.length ? tags : ['短视频'],
     visualStyle: input.visualStyle?.trim() || template?.visualStyle || '电影感写实',
-    targetDurationSec: input.targetDurationSec ?? template?.defaultDurationSec ?? 30,
+    targetDurationSec: Math.max(1, Math.round(input.targetDurationSec ?? template?.defaultDurationSec ?? 30)),
+    shotCount:
+      typeof input.shotCount === 'number' && Number.isFinite(input.shotCount)
+        ? Math.max(1, Math.min(12, Math.round(input.shotCount)))
+        : undefined,
     templateId: template?.id,
   }
 
@@ -275,7 +283,10 @@ export function updateShot(input: {
     ...current,
     scale: input.scale ?? current.scale,
     cameraMove: input.cameraMove ?? current.cameraMove,
-    durationSec: input.durationSec ?? current.durationSec,
+    durationSec:
+      typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)
+        ? Math.max(1, Math.round(input.durationSec))
+        : current.durationSec,
     sceneDescription: input.sceneDescription ?? current.sceneDescription,
     imagePrompt: input.imagePrompt ?? current.imagePrompt,
     videoPrompt: input.videoPrompt ?? current.videoPrompt,
@@ -293,7 +304,10 @@ export function updateShot(input: {
     ...enriched,
     scale: input.scale ?? enriched.scale,
     cameraMove: input.cameraMove ?? enriched.cameraMove,
-    durationSec: input.durationSec ?? enriched.durationSec,
+    durationSec:
+      typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)
+        ? Math.max(1, Math.round(input.durationSec))
+        : enriched.durationSec,
     sceneDescription: input.sceneDescription ?? enriched.sceneDescription,
     subtitle: input.subtitle ?? enriched.subtitle,
     videoPrompt: input.videoPrompt ?? enriched.videoPrompt,

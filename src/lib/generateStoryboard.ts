@@ -86,7 +86,7 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
   const plannedCount = form.shotCount ?? form.plan?.shotCount
   const count =
     typeof plannedCount === 'number' && plannedCount > 0
-      ? Math.max(3, Math.min(12, Math.round(plannedCount)))
+      ? Math.max(1, Math.min(12, Math.round(plannedCount)))
       : 4 + Math.floor(Math.random() * 3)
   const plannedDurations = form.plan?.shots.map((shot) => shot.durationSec)
   const durations =
@@ -118,7 +118,19 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
     const cameraMove = recommended?.cameraMove ?? moves[i % moves.length]
     const scene = sceneDescription.replace(/（.*?）/g, '').trim()
     const beats =
-      durationSec >= 6
+      durationSec <= 1
+        ? [
+            {
+              id: `${uid()}-b1`,
+              startSec: 0,
+              endSec: 1,
+              shotType: scale,
+              cameraMove,
+              action: `${scene}，一次交代清楚空间与人物动作。`,
+              dialogue: /无台词/.test(subtitle) ? '无台词，仅环境音' : subtitle,
+            },
+          ]
+        : durationSec >= 6
         ? [
             {
               id: `${uid()}-b1`,

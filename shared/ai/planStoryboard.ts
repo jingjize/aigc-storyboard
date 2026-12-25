@@ -18,9 +18,9 @@ export interface PlanStoryboardInput {
 
 function clampShotCount(value: number | undefined, duration: number): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return Math.max(3, Math.min(12, Math.round(value)))
+    return Math.max(1, Math.min(12, Math.round(value)))
   }
-  return Math.max(3, Math.min(12, suggestShotCount(duration)))
+  return Math.max(1, Math.min(12, suggestShotCount(duration)))
 }
 
 function distributeDurations(total: number, count: number): number[] {
@@ -63,7 +63,7 @@ function pickNumber(record: Record<string, unknown>, keys: string[]): number | n
 export function normalizePlanInput(input: Partial<PlanStoryboardInput> & { ideaPrompt?: string }): PlanStoryboardInput {
   const concept = (input.concept || input.ideaPrompt || '').trim()
   const targetDurationSec =
-    typeof input.targetDurationSec === 'number' && input.targetDurationSec > 0 ? Math.round(input.targetDurationSec) : 30
+    typeof input.targetDurationSec === 'number' && input.targetDurationSec > 0 ? Math.max(1, Math.round(input.targetDurationSec)) : 30
   return {
     concept,
     title: input.title?.trim() || undefined,
@@ -149,7 +149,7 @@ export function resizeStoryboardPlan(
   shotCount: number,
   targetDurationSec: number,
 ): StoryboardPlan {
-  const count = Math.max(3, Math.min(12, Math.round(shotCount) || plan.shotCount || 5))
+  const count = Math.max(1, Math.min(12, Math.round(shotCount) || plan.shotCount || 5))
   const duration = Math.max(count, Math.round(targetDurationSec) || plan.targetDurationSec || 30)
   const durations = distributeDurations(duration, count)
   const shots: StoryboardPlanShot[] = Array.from({ length: count }, (_, index) => {

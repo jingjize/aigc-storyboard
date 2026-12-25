@@ -8,8 +8,18 @@ import type { CharacterRef, IdeaTag, NewIdeaForm, StoryboardPlan, StoryboardPlan
 
 const TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
 const STYLE_PRESETS = ['日系赛璐璐', '电影胶片', '3D 盲盒', '赛博朋克', '写实棚拍']
-const SHOT_COUNT_PRESETS = [3, 4, 5, 6, 8, 10, 12]
-const DURATION_PRESETS = [15, 30, 45, 60]
+const SHOT_COUNT_PRESETS = [1, 3, 4, 5, 6, 8, 10, 12]
+const DURATION_PRESETS = [1, 15, 30, 45, 60]
+
+function clampShotCount(value: number, fallback = 5): number {
+  if (!Number.isFinite(value)) return fallback
+  return Math.max(1, Math.min(12, Math.round(value)))
+}
+
+function clampDuration(value: number, shotCount: number, fallback = 30): number {
+  if (!Number.isFinite(value)) return Math.max(shotCount, fallback)
+  return Math.max(shotCount, Math.max(1, Math.round(value)))
+}
 const DRAFT_IDEA_ID = 'draft-new-idea'
 
 interface NewIdeaModalProps {
@@ -66,11 +76,14 @@ export function NewIdeaModal({
   const [visualStyle, setVisualStyle] = useState(preset?.visualStyle ?? '日系赛璐璐')
   const [targetDurationSec, setTargetDurationSec] = useState(preset?.defaultDurationSec ?? 45)
   const [shotCount, setShotCount] = useState(5)
+  const [shotCountInput, setShotCountInput] = useState('5')
+  const [durationInput, setDurationInput] = useState(String(preset?.defaultDurationSec ?? 45))
   const [characterNotes, setCharacterNotes] = useState('')
   const [styleNotes, setStyleNotes] = useState('')
   const [characterCards, setCharacterCards] = useState<DraftCharacterRef[]>([])
   const [templateId, setTemplateId] = useState<string | undefined>(preset?.id)
   const [plan, setPlan] = useState<StoryboardPlan | null>(null)
+  const [planDurationInputs, setPlanDurationInputs] = useState<Record<number, string>>({})
   const [planning, setPlanning] = useState(false)
   const [completing, setCompleting] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
@@ -92,18 +105,29 @@ export function NewIdeaModal({
     setTags(nextPreset ? [...nextPreset.defaultTags] : ['短视频'])
     setVisualStyle(nextPreset?.visualStyle ?? '日系赛璐璐')
     setTargetDurationSec(nextPreset?.defaultDurationSec ?? 45)
+    setDurationInput(String(nextPreset?.defaultDurationSec ?? 45))
     setShotCount(5)
+    setShotCountInput('5')
     setCharacterNotes('')
     setStyleNotes('')
     setCharacterCards([])
     setTemplateId(nextPreset?.id)
     setPlan(null)
+    setPlanDurationInputs({})
     setPlanning(false)
     setCompleting(false)
     setPlanError(null)
     setSynopsisHint(null)
     setRefError(null)
   }, [open, initialTemplateId])
+
+  useEffect(() => {
+    if (!plan) {
+      setPlanDurationInputs({})
+      return
+    }
+    setPlanDurationInputs(Object.fromEntries(plan.shots.map((shot, index) => [index, String(shot.durationSec)])))
+  }, [plan])
 
   useEffect(() => {
     if (!open) return
@@ -244,6 +268,12 @@ export function NewIdeaModal({
       setPlanError('请先写下创意想法或故事梗概。')
       return
     }
+    const nextCount = clampShotCount(Number(shotCountInput), shotCount)
+    const nextDuration = clampDuration(Number(durationInput), nextCount, targetDurationSec)
+    setShotCount(nextCount)
+    setShotCountInput(String(nextCount))
+    setTargetDurationSec(nextDuration)
+    setDurationInput(String(nextDuration))
     setPlanning(true)
     setPlanError(null)
     try {
@@ -252,19 +282,21 @@ export function NewIdeaModal({
         title,
         tags,
         visualStyle,
-        targetDurationSec,
+        targetDurationSec: nextDuration,
         concept,
-        shotCount,
+        shotCount: nextCount,
         characterNotes,
         styleNotes,
         characterRefs: refs,
       })
-      const nextPlan = resizeStoryboardPlan(result.plan, shotCount, targetDurationSec)
+      const nextPlan = resizeStoryboardPlan(result.plan, nextCount, nextDuration)
       setPlan(nextPlan)
       setTitle((current) => current.trim() || nextPlan.title)
       setVisualStyle(nextPlan.visualStyle || visualStyle)
       setShotCount(nextPlan.shotCount)
+      setShotCountInput(String(nextPlan.shotCount))
       setTargetDurationSec(nextPlan.targetDurationSec)
+      setDurationInput(String(nextPlan.targetDurationSec))
       setStep(2)
     } catch (err) {
       setPlanError(err instanceof Error ? err.message : '获取分镜建议失败')
@@ -284,23 +316,34 @@ export function NewIdeaModal({
   }
 
   const applyShotCount = (nextCount: number) => {
-    const count = Math.max(3, Math.min(12, Math.round(nextCount) || 5))
+    const count = clampShotCount(nextCount, shotCount)
     setShotCount(count)
+    setShotCountInput(String(count))
     setPlan((current) => (current ? resizeStoryboardPlan(current, count, targetDurationSec) : current))
   }
 
   const applyDuration = (nextDuration: number) => {
-    const duration = Math.max(shotCount, Math.round(nextDuration) || 30)
+    const duration = clampDuration(nextDuration, shotCount, targetDurationSec)
     setTargetDurationSec(duration)
+    setDurationInput(String(duration))
     setPlan((current) => (current ? resizeStoryboardPlan(current, shotCount, duration) : current))
+  }
+
+  const commitShotCountInput = () => {
+    applyShotCount(Number(shotCountInput))
+  }
+
+  const commitDurationInput = () => {
+    applyDuration(Number(durationInput))
   }
 
   const removePlanShot = (index: number) => {
     setPlan((current) => {
-      if (!current || current.shots.length <= 3) return current
+      if (!current || current.shots.length <= 1) return current
       const remaining = current.shots.filter((_, shotIndex) => shotIndex !== index)
       const next = resizeStoryboardPlan({ ...current, shots: remaining }, remaining.length, targetDurationSec)
       setShotCount(next.shotCount)
+      setShotCountInput(String(next.shotCount))
       return next
     })
   }
@@ -308,18 +351,20 @@ export function NewIdeaModal({
   const handleGenerate = (event: FormEvent) => {
     event.preventDefault()
     if (!plan) return
+    const nextCount = clampShotCount(Number(shotCountInput), shotCount)
+    const nextDuration = clampDuration(Number(durationInput), nextCount, targetDurationSec)
     onSubmit({
       title: title.trim() || plan.title,
       tags,
       visualStyle,
-      targetDurationSec,
+      targetDurationSec: nextDuration,
       templateId,
       concept,
-      shotCount,
+      shotCount: nextCount,
       characterNotes,
       styleNotes,
       characterRefs: toCharacterRefs(characterCards),
-      plan: resizeStoryboardPlan(plan, shotCount, targetDurationSec),
+      plan: resizeStoryboardPlan(plan, nextCount, nextDuration),
     })
   }
 
@@ -586,7 +631,10 @@ export function NewIdeaModal({
                   <button
                     key={count}
                     type="button"
-                    onClick={() => setShotCount(count)}
+                    onClick={() => {
+                      setShotCount(count)
+                      setShotCountInput(String(count))
+                    }}
                     className={`px-3 py-1.5 text-xs transition ${
                       shotCount === count ? 'bg-accent text-[#fff8ef]' : 'border border-line text-muted hover:text-ink'
                     }`}
@@ -596,10 +644,16 @@ export function NewIdeaModal({
                 ))}
                 <input
                   type="number"
-                  min={3}
+                  min={1}
                   max={12}
-                  value={shotCount}
-                  onChange={(event) => setShotCount(Math.max(3, Math.min(12, Number(event.target.value) || 5)))}
+                  value={shotCountInput}
+                  onChange={(event) => {
+                    const raw = event.target.value
+                    setShotCountInput(raw)
+                    const next = Number(raw)
+                    if (raw !== '' && Number.isFinite(next) && next >= 1) setShotCount(clampShotCount(next))
+                  }}
+                  onBlur={commitShotCountInput}
                   className="w-20 border border-line px-2 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
                   aria-label="自定义分镜数量"
                 />
@@ -613,7 +667,10 @@ export function NewIdeaModal({
                   <button
                     key={duration}
                     type="button"
-                    onClick={() => setTargetDurationSec(duration)}
+                    onClick={() => {
+                      setTargetDurationSec(duration)
+                      setDurationInput(String(duration))
+                    }}
                     className={`px-3 py-1.5 text-xs transition ${
                       targetDurationSec === duration
                         ? 'bg-accent text-[#fff8ef]'
@@ -625,10 +682,16 @@ export function NewIdeaModal({
                 ))}
                 <input
                   type="number"
-                  min={15}
+                  min={1}
                   max={180}
-                  value={targetDurationSec}
-                  onChange={(event) => setTargetDurationSec(Number(event.target.value) || 30)}
+                  value={durationInput}
+                  onChange={(event) => {
+                    const raw = event.target.value
+                    setDurationInput(raw)
+                    const next = Number(raw)
+                    if (raw !== '' && Number.isFinite(next) && next >= 1) setTargetDurationSec(Math.max(1, Math.round(next)))
+                  }}
+                  onBlur={commitDurationInput}
                   className="w-24 border border-line px-2 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
                   aria-label="自定义目标总时长"
                 />
@@ -700,10 +763,16 @@ export function NewIdeaModal({
                 分镜数量
                 <input
                   type="number"
-                  min={3}
+                  min={1}
                   max={12}
-                  value={shotCount}
-                  onChange={(event) => applyShotCount(Number(event.target.value) || shotCount)}
+                  value={shotCountInput}
+                  onChange={(event) => {
+                    const raw = event.target.value
+                    setShotCountInput(raw)
+                    const next = Number(raw)
+                    if (raw !== '' && Number.isFinite(next) && next >= 1) applyShotCount(next)
+                  }}
+                  onBlur={commitShotCountInput}
                   className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
                 />
               </label>
@@ -711,10 +780,16 @@ export function NewIdeaModal({
                 目标总时长（秒）
                 <input
                   type="number"
-                  min={15}
+                  min={1}
                   max={180}
-                  value={targetDurationSec}
-                  onChange={(event) => applyDuration(Number(event.target.value) || targetDurationSec)}
+                  value={durationInput}
+                  onChange={(event) => {
+                    const raw = event.target.value
+                    setDurationInput(raw)
+                    const next = Number(raw)
+                    if (raw !== '' && Number.isFinite(next) && next >= 1) applyDuration(next)
+                  }}
+                  onBlur={commitDurationInput}
                   className="mt-1 w-full border border-line px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
                 />
               </label>
@@ -729,7 +804,7 @@ export function NewIdeaModal({
                     </p>
                     <button
                       type="button"
-                      disabled={(plan?.shots.length ?? 0) <= 3}
+                      disabled={(plan?.shots.length ?? 0) <= 1}
                       onClick={() => removePlanShot(index)}
                       className="border border-line px-2 py-1 text-[10px] text-muted hover:text-ink disabled:opacity-30"
                     >
@@ -750,10 +825,20 @@ export function NewIdeaModal({
                       <input
                         type="number"
                         min={1}
-                        value={shot.durationSec}
-                        onChange={(event) =>
-                          updatePlanShot(index, { durationSec: Math.max(1, Number(event.target.value) || 1) })
-                        }
+                        value={planDurationInputs[index] ?? String(shot.durationSec)}
+                        onChange={(event) => {
+                          const raw = event.target.value
+                          setPlanDurationInputs((current) => ({ ...current, [index]: raw }))
+                          const next = Number(raw)
+                          if (raw !== '' && Number.isFinite(next) && next >= 1) {
+                            updatePlanShot(index, { durationSec: Math.max(1, Math.round(next)) })
+                          }
+                        }}
+                        onBlur={() => {
+                          const durationSec = Math.max(1, Math.round(Number(planDurationInputs[index])) || shot.durationSec || 1)
+                          setPlanDurationInputs((current) => ({ ...current, [index]: String(durationSec) }))
+                          updatePlanShot(index, { durationSec })
+                        }}
                         className="mt-1 w-full border border-line px-2 py-1.5 text-sm text-ink focus:border-accent focus:outline-none"
                       />
                     </label>

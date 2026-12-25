@@ -258,8 +258,8 @@ function buildShot(index, durationSec) {
 function storyboardPayload(fenced, userText) {
   const requestedCount = pickNumber(userText, [/期望分镜数量：(\d+)/, /"shotCount"\s*:\s*(\d+)/], 0)
   const requestedDuration = pickNumber(userText, [/目标时长：(\d+)/, /"targetDurationSec"\s*:\s*(\d+)/], 0)
-  const shotCount = requestedCount > 0 ? Math.max(3, Math.min(12, requestedCount)) : 4
-  const targetDurationSec = requestedDuration > 0 ? requestedDuration : shotCount === 4 ? 26 : shotCount * 6
+  const shotCount = requestedCount > 0 ? Math.max(1, Math.min(12, requestedCount)) : 4
+  const targetDurationSec = requestedDuration > 0 ? Math.max(shotCount, requestedDuration) : shotCount === 4 ? 26 : shotCount * 6
   const durations = distributeDurations(targetDurationSec, shotCount)
   const json = JSON.stringify(
     {
@@ -272,8 +272,8 @@ function storyboardPayload(fenced, userText) {
 }
 
 function planPayload(fenced, userText) {
-  const shotCount = Math.max(3, Math.min(12, pickNumber(userText, [/期望分镜数量：(\d+)/], 5)))
-  const targetDurationSec = pickNumber(userText, [/目标总时长：(\d+)/], 30)
+  const shotCount = Math.max(1, Math.min(12, pickNumber(userText, [/期望分镜数量：(\d+)/], 5)))
+  const targetDurationSec = Math.max(shotCount, pickNumber(userText, [/目标总时长：(\d+)/], 30))
   const durations = distributeDurations(targetDurationSec, shotCount)
   const stages = ['开场', '铺垫', '转折', '高潮', '收尾']
   const json = JSON.stringify(

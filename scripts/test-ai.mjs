@@ -190,7 +190,7 @@ try {
     outfile: beatsBundled,
   })
   const { parseStoryboardContent } = await import(bundled)
-  const { composeVideoPromptFromBeats } = await import(beatsBundled)
+  const { composeVideoPromptFromBeats, deriveBeatsFromShot, normalizeBeats, rescaleBeats } = await import(beatsBundled)
   const audioBundled = join(workdir, 'audio-canon.mjs')
   await build({
     entryPoints: ['shared/ai/audioCanon.ts'],
@@ -403,6 +403,107 @@ try {
     'mock plan durations should sum to targetDurationSec',
   )
   assert(planFallback.payload.plan.shots[0].stage && planFallback.payload.plan.shots[0].visual, 'mock plan shot missing stage/visual')
+
+  const oneSecondBeats = deriveBeatsFromShot({
+    scale: '中景',
+    cameraMove: '固定',
+    durationSec: 1,
+    sceneDescription: '一秒钟定格',
+    subtitle: '无台词，仅环境音',
+  })
+  assert(oneSecondBeats.length === 1, '1s shot should derive a single beat')
+  assert(oneSecondBeats[0].startSec === 0 && oneSecondBeats[0].endSec === 1, `1s beat should be 0-1s: ${JSON.stringify(oneSecondBeats)}`)
+  const normalizedOne = normalizeBeats([{ startSec: 0, endSec: 1, shotType: '中景', cameraMove: '固定', action: '定格' }], 1)
+  assert(normalizedOne[0]?.startSec === 0 && normalizedOne[0]?.endSec === 1, 'normalizeBeats should keep a legal 0-1s beat')
+  const rescaledOne = rescaleBeats(
+    [
+      { id: 'b1', startSec: 0, endSec: 3, shotType: '全景', cameraMove: '推镜', action: '起' },
+      { id: 'b2', startSec: 3, endSec: 6, shotType: '特写', cameraMove: '固定', action: '落' },
+    ],
+    1,
+  )
+  assert(rescaledOne.length === 1 && rescaledOne[0].startSec === 0 && rescaledOne[0].endSec === 1, 'rescaleBeats should collapse to 0-1s')
+
+  const planOneFallback = await jsonFetch('/api/ai/plan-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '一秒钟定格一个转身。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 1,
+      shotCount: 1,
+      tags: ['短视频'],
+    }),
+  })
+  assert(planOneFallback.response.ok, `one-shot plan fallback failed: ${JSON.stringify(planOneFallback.payload)}`)
+  assert(planOneFallback.payload.plan.shots.length === 1, 'mock plan should allow shotCount=1')
+  assert(planOneFallback.payload.plan.targetDurationSec === 1, 'mock plan should allow targetDurationSec=1')
+  assert(planOneFallback.payload.plan.shots[0].durationSec === 1, 'mock plan one-shot duration should be 1s')
+
+  const generateBundled = join(workdir, 'generate-storyboard.mjs')
+  await build({
+    entryPoints: ['src/lib/generateStoryboard.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: generateBundled,
+  })
+  const { generateShotsFromForm } = await import(generateBundled)
+  const localOneShots = generateShotsFromForm({
+    title: '一秒转身',
+    tags: ['短视频'],
+    visualStyle: '水彩绘本',
+    targetDurationSec: 1,
+    shotCount: 1,
+    concept: '一秒钟定格一个转身。',
+  })
+  assert(localOneShots.length === 1, 'local generate should allow shotCount=1')
+  assert(localOneShots[0].durationSec === 1, 'local generate should allow durationSec=1')
+  assert(localOneShots[0].beats?.length === 1, 'local 1s shot should have one beat')
+  assert(
+    localOneShots[0].beats[0].startSec === 0 && localOneShots[0].beats[0].endSec === 1,
+    `local 1s beat should be 0-1s: ${JSON.stringify(localOneShots[0].beats)}`,
+  )
+
+  const normalizeBundled = join(workdir, 'store-normalize.mjs')
+  await build({
+    entryPoints: ['src/lib/storeNormalize.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: normalizeBundled,
+  })
+  const { normalizeIdeas } = await import(normalizeBundled)
+  const normalizedIdeas = normalizeIdeas([
+    {
+      id: 'one-shot',
+      title: '一秒转身',
+      tags: ['短视频'],
+      visualStyle: '水彩绘本',
+      targetDurationSec: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      shots: [
+        {
+          id: 'shot-1',
+          order: 0,
+          scale: '中景',
+          cameraMove: '固定',
+          durationSec: 1,
+          sceneDescription: '一秒钟定格一个转身',
+          imagePrompt: '中景，转身',
+          videoPrompt: '',
+          subtitle: '无台词，仅环境音',
+          beats: [{ id: 'b1', startSec: 1, endSec: 1, shotType: '中景', cameraMove: '固定', action: '转身定格' }],
+        },
+      ],
+    },
+  ])
+  assert(normalizedIdeas[0].shots.length === 1, 'normalizeIdeas should keep a single shot')
+  assert(normalizedIdeas[0].shots[0].durationSec === 1, 'normalizeIdeas should keep durationSec=1')
+  assert(normalizedIdeas[0].targetDurationSec === 1, 'normalizeIdeas should keep targetDurationSec=1')
+  const normalizedBeat = normalizedIdeas[0].shots[0].beats?.[0]
+  assert(normalizedBeat?.startSec === 0 && normalizedBeat?.endSec === 1, `normalizeIdeas should repair 1s beat to 0-1s: ${JSON.stringify(normalizedIdeas[0].shots[0].beats)}`)
 
   const synopsisFallback = await jsonFetch('/api/ai/complete-synopsis', {
     method: 'POST',
@@ -634,6 +735,45 @@ try {
   assert(planLlm.payload.source === 'llm', 'configured plan should use llm')
   assert(planLlm.payload.plan.shots.length === 6, 'llm plan should honor shotCount')
   assert(planLlm.payload.plan.targetDurationSec === 45, 'llm plan should honor targetDurationSec')
+
+  const planOneLlm = await jsonFetch('/api/ai/plan-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '一秒钟定格一个转身。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 1,
+      shotCount: 1,
+      tags: ['短视频'],
+    }),
+  })
+  assert(planOneLlm.response.ok, `one-shot llm plan failed: ${JSON.stringify(planOneLlm.payload)}`)
+  assert(planOneLlm.payload.plan.shots.length === 1, 'llm plan should allow shotCount=1')
+  assert(planOneLlm.payload.plan.targetDurationSec === 1, 'llm plan should allow targetDurationSec=1')
+  assert(planOneLlm.payload.plan.shots[0].durationSec === 1, 'llm plan one-shot duration should be 1s')
+
+  const generateOne = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '一秒转身',
+      concept: '一秒钟定格一个转身。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 1,
+      shotCount: 1,
+      tags: ['短视频'],
+      plan: planOneLlm.payload.plan,
+    }),
+  })
+  assert(generateOne.response.ok, `one-shot generate failed: ${JSON.stringify(generateOne.payload)}`)
+  assert(generateOne.payload.shots.length === 1, 'generate-storyboard should allow shotCount=1')
+  assert(generateOne.payload.shots[0].durationSec === 1, 'generate-storyboard should allow durationSec=1')
+  assert(Array.isArray(generateOne.payload.shots[0].beats) && generateOne.payload.shots[0].beats.length === 1, '1s generated shot should have one beat')
+  assert(
+    generateOne.payload.shots[0].beats[0].startSec === 0 && generateOne.payload.shots[0].beats[0].endSec === 1,
+    `1s generated beat should be 0-1s: ${JSON.stringify(generateOne.payload.shots[0].beats)}`,
+  )
+  assert(String(generateOne.payload.shots[0].videoPrompt).includes('0-1s｜') || String(generateOne.payload.shots[0].videoPrompt).includes('0-1s'), '1s videoPrompt should include 0-1s beat')
   assert(planLlm.payload.plan.pacing, 'llm plan missing pacing')
 
   const synopsisAsset = await jsonFetch('/api/assets', {

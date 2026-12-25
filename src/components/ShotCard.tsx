@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   applyDisplayedPrompt,
   composeExportPrompt,
@@ -139,8 +139,12 @@ export function ShotCard({
   const [previousShot, setPreviousShot] = useState<Shot | null>(null)
   const [auxOpen, setAuxOpen] = useState(false)
   const [auxHighlight, setAuxHighlight] = useState(false)
+  const [durationInput, setDurationInput] = useState(String(shot.durationSec))
   const [promptExpanded, setPromptExpanded] = useState(false)
   const beats = useMemo(() => deriveBeatsFromShot(shot), [shot])
+  useEffect(() => {
+    setDurationInput(String(shot.durationSec))
+  }, [shot.durationSec])
   const badges = summarizeBeatBadges(beats)
   const sceneRef = referenceImages.find((item) => item.kind === 'scene')
   const promptContext = {
@@ -278,9 +282,19 @@ export function ShotCard({
             type="number"
             min={1}
             max={120}
-            value={shot.durationSec}
+            value={durationInput}
             onChange={(event) => {
-              const durationSec = Math.max(1, Number(event.target.value) || 1)
+              const raw = event.target.value
+              setDurationInput(raw)
+              const next = Number(raw)
+              if (raw !== '' && Number.isFinite(next) && next >= 1) {
+                const durationSec = Math.max(1, Math.round(next))
+                updateBeats(rescaleBeats(beats, durationSec), durationSec)
+              }
+            }}
+            onBlur={() => {
+              const durationSec = Math.max(1, Math.round(Number(durationInput)) || shot.durationSec || 1)
+              setDurationInput(String(durationSec))
               updateBeats(rescaleBeats(beats, durationSec), durationSec)
             }}
             className="mt-1 w-24 border border-line px-2 py-2 text-sm text-ink focus:border-accent focus:outline-none"

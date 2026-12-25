@@ -103,14 +103,15 @@ export function normalizeBeats(value: unknown, durationSec: number): ShotBeat[] 
   value.forEach((item, index) => {
     if (!item || typeof item !== 'object') return
     const raw = item as Partial<ShotBeat>
-    const startSec = Math.max(0, Math.round(typeof raw.startSec === 'number' ? raw.startSec : index))
-    const endSec = Math.max(startSec + 1, Math.round(typeof raw.endSec === 'number' ? raw.endSec : startSec + 1))
+    const startSec = Math.min(duration - 1, Math.max(0, Math.round(typeof raw.startSec === 'number' ? raw.startSec : index)))
+    const endSec = Math.min(duration, Math.max(startSec + 1, Math.round(typeof raw.endSec === 'number' ? raw.endSec : startSec + 1)))
     const action = typeof raw.action === 'string' ? raw.action.trim() : ''
     if (!action && typeof raw.shotType !== 'string') return
+    if (endSec <= startSec) return
     beats.push({
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : uid(),
       startSec,
-      endSec: Math.min(duration, endSec),
+      endSec,
       shotType: typeof raw.shotType === 'string' && raw.shotType.trim() ? raw.shotType.trim() : '中景',
       cameraMove: typeof raw.cameraMove === 'string' && raw.cameraMove.trim() ? raw.cameraMove.trim() : '固定',
       action: action || '画面继续推进当前动作',
@@ -149,11 +150,30 @@ export function deriveBeatsFromShot(
 export function rescaleBeats(beats: ShotBeat[], durationSec: number): ShotBeat[] {
   if (!beats.length) return beats
   const duration = Math.max(1, Math.round(durationSec) || 1)
+  if (duration < beats.length) {
+    return beats.slice(0, duration).map((beat, index) => ({
+      ...beat,
+      startSec: index,
+      endSec: index + 1,
+    }))
+  }
   const lastEnd = Math.max(...beats.map((beat) => beat.endSec), 1)
-  if (lastEnd === duration) return beats
-  return beats.map((beat, index) => {
+  if (lastEnd === duration) {
+    return beats.map((beat, index) => ({
+      ...beat,
+      startSec: index === 0 ? 0 : beat.startSec,
+      endSec: index === beats.length - 1 ? duration : beat.endSec,
+    }))
+  }
+  const scaled = beats.map((beat, index) => {
     const startSec = Math.round((beat.startSec / lastEnd) * duration)
     const endSec = index === beats.length - 1 ? duration : Math.max(startSec + 1, Math.round((beat.endSec / lastEnd) * duration))
+    return { ...beat, startSec, endSec: Math.min(duration, endSec) }
+  })
+  return scaled.map((beat, index) => {
+    const prevEnd = index === 0 ? 0 : scaled[index - 1].endSec
+    const startSec = Math.min(duration - 1, Math.max(prevEnd, beat.startSec))
+    const endSec = index === scaled.length - 1 ? duration : Math.min(duration, Math.max(startSec + 1, beat.endSec))
     return { ...beat, startSec, endSec }
   })
 }
