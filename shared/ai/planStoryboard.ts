@@ -12,6 +12,7 @@ export interface PlanStoryboardInput {
   targetDurationSec?: number
   shotCount?: number
   characterNotes?: string
+  characterLabels?: string[]
   styleNotes?: string
 }
 
@@ -71,6 +72,9 @@ export function normalizePlanInput(input: Partial<PlanStoryboardInput> & { ideaP
     targetDurationSec,
     shotCount: clampShotCount(input.shotCount, targetDurationSec),
     characterNotes: input.characterNotes?.trim() || undefined,
+    characterLabels: Array.isArray(input.characterLabels)
+      ? input.characterLabels.map((item) => item.trim()).filter(Boolean)
+      : undefined,
     styleNotes: input.styleNotes?.trim() || undefined,
   }
 }
@@ -81,6 +85,7 @@ export function buildLocalStoryboardPlan(raw: Partial<PlanStoryboardInput> & { i
   const durations = distributeDurations(input.targetDurationSec ?? 30, shotCount)
   const concept = input.concept || input.title || '未命名创意'
   const title = input.title || concept.slice(0, 18) || '未命名点子'
+  const speaker = input.characterLabels?.[0] || '角色'
   const shots: StoryboardPlanShot[] = Array.from({ length: shotCount }, (_, index) => {
     const stage = stageForIndex(index, shotCount)
     return {
@@ -91,7 +96,7 @@ export function buildLocalStoryboardPlan(raw: Partial<PlanStoryboardInput> & { i
       dialogueIntent:
         stage === '开场' || stage === '收尾'
           ? '无台词，仅环境音，用画面交代气氛。'
-          : `用一句精确台词推进「${concept}」的情绪，写明谁说话与原话。`,
+          : `${speaker}用一句精确台词推进「${concept}」的情绪，写明谁说话与原话。`,
     }
   })
   return {
@@ -117,6 +122,7 @@ export function buildPlanStoryboardMessages(input: PlanStoryboardInput): Array<{
         'shotCount 必须等于 shots 数量，durationSec 之和应等于 targetDurationSec。',
         'visual 写核心画面与动作概要，dialogueIntent 写台词意图；无台词时明确写无台词。',
         '默认不要 BGM / 背景音乐 / 配乐。规划里如提到声音，只写环境音、拟音或动作音效；只有用户在创意想法中明确要求 BGM/配乐时才规划配乐。',
+        '如果提供了指定角色名，分镜大纲、台词意图和说话人都必须使用这些角色名，不要擅自改名。',
       ].join('\n'),
     },
     {
@@ -129,6 +135,7 @@ export function buildPlanStoryboardMessages(input: PlanStoryboardInput): Array<{
         `视觉风格：${normalized.visualStyle}`,
         `目标总时长：${normalized.targetDurationSec} 秒`,
         `期望分镜数量：${normalized.shotCount}`,
+        `指定角色：${normalized.characterLabels?.join('、') || '无'}`,
         `人物备注：${normalized.characterNotes || '无'}`,
         `画风备注：${normalized.styleNotes || '无'}`,
         '请给出可执行的分镜规划建议。',

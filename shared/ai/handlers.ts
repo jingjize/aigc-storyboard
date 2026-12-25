@@ -9,6 +9,13 @@ import { resolveGeneratedImage } from './imageResult'
 import { AiUpstreamError, createChatCompletion, createImageGeneration, testEndpointConnectivity } from './openaiClient'
 import { userRequestedBgm } from './audioCanon'
 import { parseStoryboardContent, StoryboardParseError } from './parseStoryboard'
+import { characterCastLabels, characterCastNotes, normalizeCharacterCast } from './characterCast'
+import {
+  buildCompleteSynopsisMessages,
+  buildLocalSynopsis,
+  parseCompleteSynopsis,
+  synopsisImageUrls,
+} from './completeSynopsis'
 import { buildPlanStoryboardMessages, buildLocalStoryboardPlan, parseStoryboardPlan } from './planStoryboard'
 import { applyLocalShotRefine, buildRefineShotMessages, parseRefinedShot, summarizeShot } from './refineShot'
 import { buildStoryboardMessages } from './storyboardPrompt'
@@ -200,6 +207,80 @@ function asShot(value: unknown): Shot | null {
   }
 }
 
+function isVisionUnsupported(error: unknown): boolean {
+  if (!(error instanceof AiUpstreamError)) return false
+  if (error.status === 400 || error.status === 422) return true
+  const text = `${error.message} ${error.detail}`.toLowerCase()
+  return /image_url|vision|multimodal|does not support.*image|unsupported.*image|invalid.*image/.test(text)
+}
+
+export async function handleCompleteSynopsis(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method Not Allowed' })
+    return
+  }
+
+  try {
+    const body = (await parseJsonBody(req)) as {
+      concept?: string
+      title?: string
+      visualStyle?: string
+      tags?: string[]
+      characterNotes?: string
+      characterRefs?: unknown
+    }
+    const input = {
+      concept: typeof body.concept === 'string' ? body.concept : '',
+      title: typeof body.title === 'string' ? body.title : '',
+      visualStyle: typeof body.visualStyle === 'string' ? body.visualStyle : undefined,
+      tags: Array.isArray(body.tags) ? body.tags.filter((tag): tag is string => typeof tag === 'string') : undefined,
+      characterNotes: typeof body.characterNotes === 'string' ? body.characterNotes : undefined,
+      characterRefs: normalizeCharacterCast(body.characterRefs),
+    }
+    if (!input.concept.trim() && !input.characterRefs.length && !input.characterNotes?.trim()) {
+      sendJson(res, 400, { error: '补全梗概需要提供灵感、角色名或人物参考图。' })
+      return
+    }
+
+    const runtime = readAiRuntimeConfig()
+    if (!isEndpointConfigured(runtime.llm)) {
+      sendJson(res, 200, { source: 'mock', mode: 'mock', ...buildLocalSynopsis(input) })
+      return
+    }
+
+    const imageUrls = synopsisImageUrls(input)
+    const imageDataUrls: string[] = []
+    for (const imageUrl of imageUrls) {
+      try {
+        imageDataUrls.push(imageUrlToWaveSpeedInput(imageUrl))
+      } catch {
+        /* skip unreadable refs and continue with remaining images or text */
+      }
+    }
+
+    if (imageDataUrls.length) {
+      try {
+        const content = await createChatCompletion(runtime.llm, buildCompleteSynopsisMessages(input, imageDataUrls))
+        sendJson(res, 200, { source: 'llm', mode: 'vision', ...parseCompleteSynopsis(content, input) })
+        return
+      } catch (error) {
+        if (!isVisionUnsupported(error)) throw error
+      }
+    }
+
+    const content = await createChatCompletion(runtime.llm, buildCompleteSynopsisMessages(input))
+    sendJson(res, 200, {
+      source: 'llm',
+      mode: 'text',
+      warning: imageDataUrls.length ? '当前模型不支持视觉输入，已改用角色设定文本模式补全梗概。' : undefined,
+      ...parseCompleteSynopsis(content, input),
+    })
+  } catch (error) {
+    const payload = asErrorPayload(error)
+    sendJson(res, payload.status, payload.body)
+  }
+}
+
 export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'Method Not Allowed' })
@@ -207,7 +288,7 @@ export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResp
   }
 
   try {
-    const body = (await parseJsonBody(req)) as Partial<NewIdeaForm> & { ideaPrompt?: string }
+    const body = (await parseJsonBody(req)) as Partial<NewIdeaForm> & { ideaPrompt?: string; characterRefs?: unknown }
     const concept = (typeof body.concept === 'string' ? body.concept : typeof body.ideaPrompt === 'string' ? body.ideaPrompt : '').trim()
     if (!concept) {
       sendJson(res, 400, { error: '分镜规划需要提供创意想法或故事梗概。' })
@@ -216,6 +297,7 @@ export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResp
     const tags = Array.isArray(body.tags)
       ? body.tags.filter((tag): tag is IdeaTag => IDEA_TAGS.includes(tag as IdeaTag))
       : (['短视频'] as IdeaTag[])
+    const characterRefs = normalizeCharacterCast(body.characterRefs)
     const input = {
       concept,
       title: typeof body.title === 'string' ? body.title : undefined,
@@ -223,7 +305,8 @@ export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResp
       visualStyle: typeof body.visualStyle === 'string' ? body.visualStyle : undefined,
       targetDurationSec: typeof body.targetDurationSec === 'number' ? body.targetDurationSec : undefined,
       shotCount: typeof body.shotCount === 'number' ? body.shotCount : undefined,
-      characterNotes: typeof body.characterNotes === 'string' ? body.characterNotes : undefined,
+      characterNotes: characterCastNotes(characterRefs, typeof body.characterNotes === 'string' ? body.characterNotes : undefined) || undefined,
+      characterLabels: characterCastLabels(characterRefs),
       styleNotes: typeof body.styleNotes === 'string' ? body.styleNotes : undefined,
     }
     const runtime = readAiRuntimeConfig()
@@ -283,13 +366,16 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
     const template = findTemplate(typeof body.templateId === 'string' ? body.templateId : undefined, store.customTemplates)
 
     const bodyRefs = body as Partial<NewIdeaForm> & {
-      characterRefs?: Array<{ label?: string }>
+      characterRefs?: unknown
       styleRef?: { label?: string } | null
       sceneRef?: { label?: string; imageUrl?: string } | null
     }
-    const characterLabels = Array.isArray(bodyRefs.characterRefs)
-      ? bodyRefs.characterRefs.map((item) => (typeof item?.label === 'string' ? item.label : '')).filter(Boolean)
-      : []
+    const characterRefs = normalizeCharacterCast(bodyRefs.characterRefs)
+    const characterLabels = characterCastLabels(characterRefs)
+    const characterNotes = characterCastNotes(
+      characterRefs,
+      typeof body.characterNotes === 'string' ? body.characterNotes : undefined,
+    )
     const sceneLabel =
       bodyRefs.sceneRef && typeof bodyRefs.sceneRef === 'object' && typeof bodyRefs.sceneRef.imageUrl === 'string' && bodyRefs.sceneRef.imageUrl.trim()
         ? bodyRefs.sceneRef.label?.trim() || '场景'
@@ -303,7 +389,7 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
         targetDurationSec,
         concept: concept || title,
         shotCount,
-        characterNotes: typeof body.characterNotes === 'string' ? body.characterNotes : undefined,
+        characterNotes: characterNotes || undefined,
         styleNotes: typeof body.styleNotes === 'string' ? body.styleNotes : undefined,
         plan,
         template,

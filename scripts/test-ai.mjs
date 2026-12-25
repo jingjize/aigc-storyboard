@@ -404,6 +404,21 @@ try {
   )
   assert(planFallback.payload.plan.shots[0].stage && planFallback.payload.plan.shots[0].visual, 'mock plan shot missing stage/visual')
 
+  const synopsisFallback = await jsonFetch('/api/ai/complete-synopsis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '雨夜捡到一封旧信',
+      visualStyle: '水彩绘本',
+      tags: ['短视频'],
+      characterRefs: [{ id: 'c-mock', name: '小咕嘎', label: '小咕嘎', imageUrl: '/api/assets/draft-new-idea/char.png', note: '短发米色风衣' }],
+    }),
+  })
+  assert(synopsisFallback.response.ok, `complete-synopsis mock failed: ${JSON.stringify(synopsisFallback.payload)}`)
+  assert(synopsisFallback.payload.source === 'mock', 'missing key complete-synopsis should use local mock')
+  assert(String(synopsisFallback.payload.synopsis).includes('小咕嘎'), 'mock synopsis should use specified character name')
+  assert(String(synopsisFallback.payload.title).includes('小咕嘎'), 'mock synopsis should suggest a title from character name')
+
   const refineFallback = await jsonFetch('/api/ai/refine-shot', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -550,6 +565,127 @@ try {
   assert(planLlm.payload.plan.shots.length === 6, 'llm plan should honor shotCount')
   assert(planLlm.payload.plan.targetDurationSec === 45, 'llm plan should honor targetDurationSec')
   assert(planLlm.payload.plan.pacing, 'llm plan missing pacing')
+
+  const synopsisAsset = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'draft-new-idea', shotId: 'char-synopsis', dataUrl: TINY_PNG }),
+  })
+  assert(synopsisAsset.response.ok && String(synopsisAsset.payload.imageUrl).startsWith('/api/assets/'), 'synopsis character upload failed')
+
+  const synopsisVision = await jsonFetch('/api/ai/complete-synopsis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '雨夜捡到一封旧信',
+      visualStyle: '水彩绘本',
+      tags: ['短视频'],
+      characterRefs: [
+        {
+          id: 'c-vision',
+          name: '小咕嘎',
+          label: '小咕嘎',
+          imageUrl: synopsisAsset.payload.imageUrl,
+          note: '短发米色风衣',
+        },
+      ],
+    }),
+  })
+  assert(synopsisVision.response.ok, `complete-synopsis vision failed: ${JSON.stringify(synopsisVision.payload)}`)
+  assert(synopsisVision.payload.source === 'llm', 'configured complete-synopsis should use llm')
+  assert(synopsisVision.payload.mode === 'vision', 'configured complete-synopsis should prefer vision')
+  assert(String(synopsisVision.payload.synopsis).includes('小咕嘎'), 'vision synopsis should keep specified character name')
+  const lastVisionChat = await fetch(`http://127.0.0.1:${mockPort}/debug/last-chat`).then((response) => response.json())
+  const visionContent = lastVisionChat?.messages?.[1]?.content
+  assert(Array.isArray(visionContent), 'vision complete-synopsis should send multimodal content parts')
+  assert(
+    visionContent.some((part) => part?.type === 'image_url' && String(part?.image_url?.url || '').startsWith('data:image/')),
+    'vision complete-synopsis should send local assets as data URLs',
+  )
+  assert(
+    visionContent.some((part) => part?.type === 'text' && String(part?.text || '').includes('小咕嘎')),
+    'vision complete-synopsis text should include specified character name',
+  )
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, model: 'mock-novision' } }),
+  })
+  const synopsisText = await jsonFetch('/api/ai/complete-synopsis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '雨夜捡到一封旧信',
+      visualStyle: '水彩绘本',
+      tags: ['短视频'],
+      characterRefs: [
+        {
+          id: 'c-text',
+          name: '小咕嘎',
+          label: '小咕嘎',
+          imageUrl: synopsisAsset.payload.imageUrl,
+          note: '短发米色风衣',
+        },
+      ],
+    }),
+  })
+  assert(synopsisText.response.ok, `complete-synopsis text fallback failed: ${JSON.stringify(synopsisText.payload)}`)
+  assert(synopsisText.payload.mode === 'text', 'non-vision model should fall back to text mode')
+  assert(String(synopsisText.payload.warning || '').includes('文本模式'), 'non-vision fallback should return a light warning')
+  assert(String(synopsisText.payload.synopsis).includes('小咕嘎'), 'text fallback synopsis should keep specified character name')
+  const lastTextChat = await fetch(`http://127.0.0.1:${mockPort}/debug/last-chat`).then((response) => response.json())
+  assert(typeof lastTextChat?.messages?.[1]?.content === 'string', 'text fallback should send plain text content')
+  assert(String(lastTextChat.messages[1].content).includes('小咕嘎'), 'text fallback should include specified character name')
+  assert(!JSON.stringify(lastTextChat.messages).includes('image_url'), 'text fallback should not send image_url')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, model: 'mock-fence' } }),
+  })
+
+  const namedPlan = await jsonFetch('/api/ai/plan-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '雨夜里小咕嘎捡到一封旧信，决定回到书店。',
+      title: '雨巷旧信',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 30,
+      shotCount: 4,
+      tags: ['短视频'],
+      characterRefs: [{ id: 'c-plan', name: '小咕嘎', label: '小咕嘎', imageUrl: synopsisAsset.payload.imageUrl }],
+    }),
+  })
+  assert(namedPlan.response.ok, `named plan failed: ${JSON.stringify(namedPlan.payload)}`)
+  assert(
+    namedPlan.payload.plan.shots.some((shot) => String(shot.dialogueIntent).includes('小咕嘎')),
+    'named plan should use specified character name in dialogue intent',
+  )
+
+  const namedStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '雨巷旧信',
+      concept: '雨夜里小咕嘎捡到一封旧信，决定回到书店。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 30,
+      shotCount: 4,
+      tags: ['短视频'],
+      characterRefs: [{ id: 'c-gen', name: '小咕嘎', label: '小咕嘎', imageUrl: synopsisAsset.payload.imageUrl, note: '短发米色风衣' }],
+    }),
+  })
+  assert(namedStoryboard.response.ok, `named storyboard failed: ${JSON.stringify(namedStoryboard.payload)}`)
+  assert(
+    namedStoryboard.payload.shots.some((shot) => String(shot.subtitle).includes('小咕嘎') || String(shot.videoPrompt).includes('小咕嘎')),
+    'named storyboard should use specified character name in dialogue or video prompt',
+  )
+  assert(
+    namedStoryboard.payload.shots.every((shot) => String(shot.imagePrompt).includes('小咕嘎') || String(shot.imagePrompt).includes('人物外观严格参考')),
+    'named storyboard should keep character reference wording',
+  )
 
   const sceneStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
     method: 'POST',
@@ -838,6 +974,70 @@ try {
     String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('人物外观严格参考人物参考图'),
     'Seedream edit prompt should use strict character reference wording',
   )
+
+  const boundAsset = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'idea-bound-cast', shotId: 'char-bound', dataUrl: TINY_PNG }),
+  })
+  assert(boundAsset.response.ok && String(boundAsset.payload.imageUrl).startsWith('/api/assets/'), 'bound character upload failed')
+  const storeBeforeBind = await jsonFetch('/api/store')
+  const boundStore = structuredClone(storeBeforeBind.payload)
+  boundStore.ideas = [
+    {
+      id: 'idea-bound-cast',
+      title: '绑定人物参考',
+      tags: ['短视频'],
+      visualStyle: '水彩绘本',
+      targetDurationSec: 30,
+      createdAt: new Date().toISOString(),
+      characterRefs: [
+        {
+          id: 'c-bound',
+          name: '小咕嘎',
+          label: '小咕嘎',
+          imageUrl: boundAsset.payload.imageUrl,
+          note: '短发米色风衣',
+        },
+      ],
+      characterRefImage: boundAsset.payload.imageUrl,
+      attachReferenceImages: true,
+      shots: namedStoryboard.payload.shots,
+    },
+    ...(boundStore.ideas || []),
+  ]
+  const savedBound = await jsonFetch('/api/store', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(boundStore),
+  })
+  assert(savedBound.response.ok, `saving bound character idea failed: ${JSON.stringify(savedBound.payload)}`)
+  const reloadedBound = await jsonFetch('/api/store')
+  const boundIdea = reloadedBound.payload.ideas.find((idea) => idea.id === 'idea-bound-cast')
+  assert(boundIdea?.characterRefs?.[0]?.imageUrl === boundAsset.payload.imageUrl, 'saved idea should keep bound character ref image')
+  assert(boundIdea?.characterRefImage === boundAsset.payload.imageUrl, 'saved idea should keep primary characterRefImage')
+  assert(boundIdea?.characterRefs?.[0]?.name === '小咕嘎' || boundIdea?.characterRefs?.[0]?.label === '小咕嘎', 'saved idea should keep specified character name')
+
+  const boundGenerate = await jsonFetch('/api/ai/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt: 'watercolor alley --ar 16:9。人物外观严格参考人物参考图（小咕嘎）',
+      ideaId: 'idea-bound-cast',
+      shotId: 'shot-bound-cast',
+      attachReferenceImages: true,
+      referenceImages: [{ kind: 'character', label: '小咕嘎', imageUrl: boundAsset.payload.imageUrl }],
+    }),
+  })
+  assert(boundGenerate.response.ok, `bound character image generation failed: ${JSON.stringify(boundGenerate.payload)}`)
+  const statsAfterBound = await fetch(`http://127.0.0.1:${mockPort}/debug/wavespeed-stats`).then((response) => response.json())
+  assert(statsAfterBound.lastPath === '/api/v3/bytedance/seedream-v5.5/edit', `bound character generate should use Seedream edit: ${statsAfterBound.lastPath}`)
+  assert(Array.isArray(statsAfterBound.lastBody?.images) && statsAfterBound.lastBody.images.length >= 1, 'bound character generate should pass images[]')
+  assert(
+    statsAfterBound.lastBody.images.every((item) => typeof item === 'string' && item.startsWith('data:image/')),
+    'bound character generate should encode local refs as data URLs',
+  )
+  assert(statsAfterBound.lastBody?.aspect_ratio === '16:9', 'bound character generate should keep aspect_ratio 16:9')
   assert(
     String(statsAfterSeedreamEdit.lastBody?.prompt || '').includes('画面风格与色调严格参考画风参考图'),
     'Seedream edit prompt should use strict style reference wording',

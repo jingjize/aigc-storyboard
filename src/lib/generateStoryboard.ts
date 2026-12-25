@@ -1,4 +1,5 @@
-import type { CameraMove, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
+import type { CameraMove, CharacterRef, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
+import { characterCastLabels, normalizeCharacterCast } from '../../shared/ai/characterCast'
 import { enrichShotPrompts } from '../../shared/ai/promptCanon'
 import { applyTemplateKeywords } from './templates'
 
@@ -16,11 +17,21 @@ function distributeDurations(total: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => base + (i < rest ? 1 : 0))
 }
 
+function speakerName(form: NewIdeaForm): string {
+  return characterCastLabels(form.characterRefs)[0] || '角色'
+}
+
+function boundCharacterRefs(form: NewIdeaForm): CharacterRef[] | undefined {
+  const refs = normalizeCharacterCast(form.characterRefs)
+  return refs.length ? refs : undefined
+}
+
 function pickTemplates(form: NewIdeaForm) {
   const styleHint = form.visualStyle || 'cinematic'
   const tagHint = form.tags.join(', ') || 'short video'
   const isAcg = form.tags.includes('ACG')
   const isMv = form.tags.includes('MV')
+  const speaker = speakerName(form)
 
   const subject = isAcg ? '角色与情绪' : isMv ? '节奏与舞台' : '产品与卖点'
   const look = form.visualStyle
@@ -42,19 +53,19 @@ function pickTemplates(form: NewIdeaForm) {
       scene: `情节推进：主体与环境发生互动，强调材质、光影与空间层次。（本地模拟生成 · 示例）`,
       image: `中景，${look}，${styleHint}，互动推进，材质丰富 --ar 16:9`,
       video: `跟移或摇镜，焦点转换，情节继续推进`,
-      sub: '2-4s: 角色轻声说“再往前一步，事情就不一样了。”，口型与台词同步',
+      sub: `2-4s: ${speaker}轻声说“再往前一步，事情就不一样了。”，口型与台词同步`,
     },
     {
       scene: `细节特写：关键道具、表情或卖点被放大，对比度略拉高。（本地模拟生成 · 示例）`,
       image: `细节特写，${look}，${styleHint}，浅景深，重点高光 --ar 16:9`,
       video: `固定或微推，强调关键细节并停顿`,
-      sub: '1-3s: 角色低声说“就是现在。”，口型与台词同步',
+      sub: `1-3s: ${speaker}低声说“就是现在。”，口型与台词同步`,
     },
     {
       scene: `高潮画面：动作、情感或品牌信息集中释放，可加入粒子或光效。（本地模拟生成 · 示例）`,
       image: `高潮主画面，${look}，${styleHint}，粒子或光轨，史诗构图 --ar 16:9`,
       video: `动作加快，环绕或推进，对齐情绪高点`,
-      sub: '2-5s: 角色提高声音说“我不会再退回去。”，口型与台词同步',
+      sub: `2-5s: ${speaker}提高声音说“我不会再退回去。”，口型与台词同步`,
     },
     {
       scene: `收束转场：从高潮回落至平静，引导观众情绪落地。（本地模拟生成 · 示例）`,
@@ -171,7 +182,11 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
         audio: i % 2 === 0 ? '环境底噪与衣料摩擦声' : '脚步与空间混响',
         beats,
       },
-      { visualStyle: form.visualStyle, allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`) },
+      {
+        visualStyle: form.visualStyle,
+        characterLabels: characterCastLabels(form.characterRefs),
+        allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
+      },
     )
     if (!styleTemplate) return enriched
     return {
@@ -195,6 +210,8 @@ export function createIdeaFromForm(form: NewIdeaForm, styleTemplate?: StyleTempl
 
 export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTemplate?: StyleTemplate): Idea {
   const tags: IdeaTag[] = form.tags.length ? form.tags : ['短视频']
+  const characterRefs = boundCharacterRefs(form)
+  const characterLabels = characterCastLabels(characterRefs)
   return {
     id: uid(),
     title: form.title.trim() || form.plan?.title?.trim() || form.concept?.trim().slice(0, 18) || '未命名点子',
@@ -206,6 +223,7 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
         { ...shot, order: index },
         {
           visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle,
+          characterLabels,
           allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
         },
       ),
@@ -218,6 +236,9 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
     appliedTemplateKeywords: styleTemplate
       ? { image: styleTemplate.imagePromptKeywords, video: styleTemplate.videoPromptKeywords }
       : undefined,
+    characterRefs,
+    characterRefImage: characterRefs?.[0]?.imageUrl,
+    attachReferenceImages: characterRefs?.length ? true : undefined,
   }
 }
 

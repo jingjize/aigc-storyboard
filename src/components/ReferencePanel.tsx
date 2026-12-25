@@ -53,13 +53,18 @@ export function ReferencePanel({ idea, onChange }: ReferencePanelProps) {
       for (const file of list.slice(0, room)) {
         const id = uid()
         const imageUrl = await persistImage(file, `char-${id}`)
-        added.push({ id, label: `角色 ${current.length + added.length + 1}`, imageUrl })
+        const label = `角色 ${current.length + added.length + 1}`
+        added.push({ id, label, name: label, imageUrl })
       }
-      onChangeRef.current((item) => ({
-        ...item,
-        characterRefs: [...(item.characterRefs ?? []), ...added],
-        attachReferenceImages: item.attachReferenceImages ?? true,
-      }))
+      onChangeRef.current((item) => {
+        const characterRefs = [...(item.characterRefs ?? []), ...added]
+        return {
+          ...item,
+          characterRefs,
+          characterRefImage: characterRefs[0]?.imageUrl,
+          attachReferenceImages: item.attachReferenceImages ?? true,
+        }
+      })
     } catch {
       setError('人物参考图处理失败，请换一张本地图片再试。')
     }
@@ -193,18 +198,18 @@ export function ReferencePanel({ idea, onChange }: ReferencePanelProps) {
                     <div key={item.id} className="border border-line bg-surface p-2">
                       <button
                         type="button"
-                        onClick={() => setPreview({ src: item.imageUrl, label: item.label })}
+                        onClick={() => setPreview({ src: item.imageUrl, label: item.name || item.label })}
                         className="block aspect-video w-full overflow-hidden bg-[#120e0a]"
                       >
-                        <img src={item.imageUrl} alt={item.label} className="h-full w-full object-cover" />
+                        <img src={item.imageUrl} alt={item.name || item.label} className="h-full w-full object-cover" />
                       </button>
                       <input
-                        value={item.label}
+                        value={item.name || item.label}
                         onChange={(event) =>
                           onChange((current) => ({
                             ...current,
                             characterRefs: (current.characterRefs ?? []).map((ref) =>
-                              ref.id === item.id ? { ...ref, label: event.target.value } : ref,
+                              ref.id === item.id ? { ...ref, label: event.target.value, name: event.target.value } : ref,
                             ),
                           }))
                         }
@@ -217,6 +222,7 @@ export function ReferencePanel({ idea, onChange }: ReferencePanelProps) {
                           onChange((current) => ({
                             ...current,
                             characterRefs: (current.characterRefs ?? []).filter((ref) => ref.id !== item.id),
+                            characterRefImage: (current.characterRefs ?? []).filter((ref) => ref.id !== item.id)[0]?.imageUrl,
                           }))
                         }
                         className="mt-1 text-[11px] text-red-800 hover:underline"

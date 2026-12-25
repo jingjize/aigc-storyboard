@@ -2,6 +2,7 @@ import type { Plugin } from 'vite'
 import {
   handleAiConfig,
   handleAiTest,
+  handleCompleteSynopsis,
   handleGenerateImage,
   handleGenerateStoryboard,
   handlePlanStoryboard,
@@ -21,6 +22,10 @@ export function storyboardAiPlugin(): Plugin {
           }
           if (url === '/api/ai/test') {
             await handleAiTest(req, res)
+            return
+          }
+          if (url === '/api/ai/complete-synopsis') {
+            await handleCompleteSynopsis(req, res)
             return
           }
           if (url === '/api/ai/plan-storyboard') {

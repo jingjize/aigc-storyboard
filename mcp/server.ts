@@ -119,7 +119,15 @@ function createServer() {
         templateId: z.string().optional().describe('风格模板 ID，例如 live2d、plush-doll'),
         shots: z.array(shotInputSchema).optional().describe('可选精细分镜；不传则本地模拟生成 4–6 镜'),
         characterRefs: z
-          .array(z.object({ id: z.string().optional(), label: z.string().optional(), imageUrl: z.string() }))
+          .array(
+            z.object({
+              id: z.string().optional(),
+              label: z.string().optional(),
+              name: z.string().optional(),
+              note: z.string().optional(),
+              imageUrl: z.string(),
+            }),
+          )
           .optional(),
         sceneRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
         styleRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
@@ -174,7 +182,15 @@ function createServer() {
       inputSchema: {
         ideaId: z.string().min(1),
         characterRefs: z
-          .array(z.object({ id: z.string().optional(), label: z.string().optional(), imageUrl: z.string() }))
+          .array(
+            z.object({
+              id: z.string().optional(),
+              label: z.string().optional(),
+              name: z.string().optional(),
+              note: z.string().optional(),
+              imageUrl: z.string(),
+            }),
+          )
           .optional(),
         sceneRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),
         styleRef: z.object({ imageUrl: z.string(), label: z.string().optional() }).nullable().optional(),

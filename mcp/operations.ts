@@ -64,6 +64,7 @@ function publicIdea(idea: Idea) {
     createdAt: idea.createdAt,
     appliedTemplateKeywords: idea.appliedTemplateKeywords ?? null,
     characterRefs: idea.characterRefs ?? [],
+    characterRefImage: idea.characterRefImage ?? idea.characterRefs?.[0]?.imageUrl ?? null,
     sceneRef: idea.sceneRef ?? null,
     styleRef: idea.styleRef ?? null,
     attachReferenceImages: idea.attachReferenceImages ?? null,
@@ -120,21 +121,26 @@ export function getIdea(ideaId: string) {
 
 function normalizeCharacterRefs(value: unknown): CharacterRef[] | undefined {
   if (!Array.isArray(value)) return undefined
-  const refs = value
-    .map((item, index) => {
-      if (!item || typeof item !== 'object') return null
-      const raw = item as Partial<CharacterRef>
-      const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
-      if (!imageUrl) return null
-      return {
-        id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `char-${index + 1}`,
-        label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : `角色 ${index + 1}`,
-        imageUrl,
-      }
+  const refs: CharacterRef[] = []
+  value.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return
+    const raw = item as Partial<CharacterRef>
+    const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+    if (!imageUrl) return
+    const name =
+      (typeof raw.name === 'string' && raw.name.trim()) ||
+      (typeof raw.label === 'string' && raw.label.trim()) ||
+      `角色 ${index + 1}`
+    refs.push({
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `char-${index + 1}`,
+      label: name,
+      name,
+      imageUrl,
+      note: typeof raw.note === 'string' && raw.note.trim() ? raw.note.trim() : undefined,
     })
-    .filter((item): item is CharacterRef => Boolean(item))
-    .slice(0, 8)
-  return refs.length ? refs : undefined
+  })
+  const sliced = refs.slice(0, 8)
+  return sliced.length ? sliced : undefined
 }
 
 function normalizeSceneRef(value: unknown): SceneRef | null | undefined {
@@ -197,6 +203,8 @@ export function createIdea(input: {
   idea = touchIdea({
     ...idea,
     characterRefs: normalizeCharacterRefs(input.characterRefs) ?? idea.characterRefs,
+    characterRefImage:
+      (normalizeCharacterRefs(input.characterRefs) ?? idea.characterRefs)?.[0]?.imageUrl ?? idea.characterRefImage,
     sceneRef: input.sceneRef === undefined ? idea.sceneRef : normalizeSceneRef(input.sceneRef) ?? null,
     styleRef: input.styleRef === undefined ? idea.styleRef : normalizeStyleRef(input.styleRef) ?? null,
     attachReferenceImages:
@@ -221,6 +229,10 @@ export function updateIdea(input: {
   const nextIdea = touchIdea({
     ...idea,
     characterRefs: input.characterRefs === undefined ? idea.characterRefs : normalizeCharacterRefs(input.characterRefs),
+    characterRefImage:
+      input.characterRefs === undefined
+        ? idea.characterRefImage ?? idea.characterRefs?.[0]?.imageUrl
+        : normalizeCharacterRefs(input.characterRefs)?.[0]?.imageUrl,
     sceneRef: input.sceneRef === undefined ? idea.sceneRef : normalizeSceneRef(input.sceneRef) ?? null,
     styleRef: input.styleRef === undefined ? idea.styleRef : normalizeStyleRef(input.styleRef) ?? null,
     attachReferenceImages:

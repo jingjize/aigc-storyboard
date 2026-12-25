@@ -13,23 +13,32 @@ export interface StoryboardStore {
   updatedAt: string
 }
 
-function normalizeCharacterRefs(value: unknown): CharacterRef[] | undefined {
-  if (!Array.isArray(value)) return undefined
-  const refs = value
-    .map((item, index) => {
-      if (!item || typeof item !== 'object') return null
+function normalizeCharacterRefs(value: unknown, primaryImage?: unknown): CharacterRef[] | undefined {
+  const refs: CharacterRef[] = []
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      if (!item || typeof item !== 'object') return
       const raw = item as Partial<CharacterRef>
       const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
-      if (!imageUrl) return null
-      return {
+      if (!imageUrl) return
+      const name =
+        (typeof raw.name === 'string' && raw.name.trim()) ||
+        (typeof raw.label === 'string' && raw.label.trim()) ||
+        `角色 ${index + 1}`
+      refs.push({
         id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `char-${index + 1}`,
-        label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : `角色 ${index + 1}`,
+        label: name,
+        name,
         imageUrl,
-      }
+        note: typeof raw.note === 'string' && raw.note.trim() ? raw.note.trim() : undefined,
+      })
     })
-    .filter((item): item is CharacterRef => Boolean(item))
-    .slice(0, MAX_CHARACTER_REFS)
-  return refs.length ? refs : undefined
+  }
+  const sliced = refs.slice(0, MAX_CHARACTER_REFS)
+  if (!sliced.length && typeof primaryImage === 'string' && primaryImage.trim()) {
+    return [{ id: 'char-primary', label: '角色 1', name: '角色 1', imageUrl: primaryImage.trim() }]
+  }
+  return sliced.length ? sliced : undefined
 }
 
 function normalizeSceneRef(value: unknown): SceneRef | null | undefined {
@@ -57,33 +66,38 @@ function normalizeStyleRef(value: unknown): StyleRef | null | undefined {
 }
 
 export function normalizeIdeas(ideas: Idea[]): Idea[] {
-  return ideas.map((idea) => ({
-    ...idea,
-    templateId: typeof idea.templateId === 'string' ? idea.templateId : undefined,
-    templateName: typeof idea.templateName === 'string' ? idea.templateName : undefined,
-    appliedTemplateKeywords:
-      idea.appliedTemplateKeywords &&
-      typeof idea.appliedTemplateKeywords.image === 'string' &&
-      typeof idea.appliedTemplateKeywords.video === 'string'
-        ? idea.appliedTemplateKeywords
-        : undefined,
-    updatedAt: typeof idea.updatedAt === 'string' ? idea.updatedAt : idea.createdAt,
-    shots: Array.isArray(idea.shots)
-      ? idea.shots.map((shot) => {
-          const normalized = normalizeShot(shot)
-          return enrichShotPrompts(normalized, {
-            visualStyle: idea.visualStyle,
-            characterLabels: idea.characterRefs?.map((item) => item.label),
-            styleLabel: idea.styleRef?.label,
-            sceneLabel: idea.sceneRef?.imageUrl ? idea.sceneRef.label?.trim() || '场景' : undefined,
+  return ideas.map((idea) => {
+    const characterRefs = normalizeCharacterRefs(idea.characterRefs, idea.characterRefImage)
+    return {
+      ...idea,
+      templateId: typeof idea.templateId === 'string' ? idea.templateId : undefined,
+      templateName: typeof idea.templateName === 'string' ? idea.templateName : undefined,
+      appliedTemplateKeywords:
+        idea.appliedTemplateKeywords &&
+        typeof idea.appliedTemplateKeywords.image === 'string' &&
+        typeof idea.appliedTemplateKeywords.video === 'string'
+          ? idea.appliedTemplateKeywords
+          : undefined,
+      updatedAt: typeof idea.updatedAt === 'string' ? idea.updatedAt : idea.createdAt,
+      shots: Array.isArray(idea.shots)
+        ? idea.shots.map((shot) => {
+            const normalized = normalizeShot(shot)
+            return enrichShotPrompts(normalized, {
+              visualStyle: idea.visualStyle,
+              characterLabels: characterRefs?.map((item) => item.name || item.label),
+              styleLabel: idea.styleRef?.label,
+              sceneLabel: idea.sceneRef?.imageUrl ? idea.sceneRef.label?.trim() || '场景' : undefined,
+            })
           })
-        })
-      : [],
-    characterRefs: normalizeCharacterRefs(idea.characterRefs),
-    sceneRef: normalizeSceneRef(idea.sceneRef),
-    styleRef: normalizeStyleRef(idea.styleRef),
-    attachReferenceImages: typeof idea.attachReferenceImages === 'boolean' ? idea.attachReferenceImages : undefined,
-  }))
+        : [],
+      characterRefs,
+      characterRefImage:
+        (typeof idea.characterRefImage === 'string' && idea.characterRefImage.trim()) || characterRefs?.[0]?.imageUrl,
+      sceneRef: normalizeSceneRef(idea.sceneRef),
+      styleRef: normalizeStyleRef(idea.styleRef),
+      attachReferenceImages: typeof idea.attachReferenceImages === 'boolean' ? idea.attachReferenceImages : undefined,
+    }
+  })
 }
 
 function isTint(value: unknown): value is StyleTemplate['previewTint'] {

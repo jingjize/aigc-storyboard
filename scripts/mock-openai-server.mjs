@@ -68,6 +68,37 @@ const wavespeedStats = {
   polls: 0,
 }
 
+let lastChatBody = null
+
+function pickCharacterName(userText) {
+  const patterns = [/指定角色：([^\\n"]+)/, /人物参考角色：([^。\\n"]+)/]
+  for (const pattern of patterns) {
+    const match = userText.match(pattern)
+    if (!match) continue
+    const first = match[1].split(/[、,]/)[0].trim()
+    if (first && first !== '无' && !first.startsWith('未指定')) return first
+  }
+  return '女主'
+}
+
+function withCharacterName(text, userText) {
+  const name = pickCharacterName(userText)
+  return name === '女主' ? text : text.replaceAll('女主', name)
+}
+
+function synopsisPayload(fenced, userText) {
+  const name = pickCharacterName(userText)
+  const json = JSON.stringify(
+    {
+      title: `${name}的未寄出的信`,
+      synopsis: `${name}在雨夜捡到一封旧信，决定回到书店把没说完的话讲完。`,
+    },
+    null,
+    2,
+  )
+  return fenced ? `当然可以，下面是梗概：\n\`\`\`json\n${json}\n\`\`\`\n` : json
+}
+
 function usesSeedreamAspectRatio(model) {
   return /(?:^|\/)bytedance\/seedream-v5(?:$|[./_-])/.test(String(model || '').toLowerCase())
 }
@@ -322,6 +353,11 @@ const server = createServer(async (req, res) => {
     return
   }
 
+  if (req.method === 'GET' && path === '/debug/last-chat') {
+    send(res, 200, lastChatBody || {})
+    return
+  }
+
   if (!auth.startsWith('Bearer ') || auth.slice(7).trim() === '' || auth.includes('invalid')) {
     unauthorized(res)
     return
@@ -334,6 +370,7 @@ const server = createServer(async (req, res) => {
 
   if (req.method === 'POST' && path === '/chat/completions') {
     const body = JSON.parse((await readBody(req)) || '{}')
+    lastChatBody = body
     const model = String(body.model || '')
     if (model.includes('401')) {
       unauthorized(res)
@@ -344,14 +381,23 @@ const server = createServer(async (req, res) => {
       return
     }
     const userText = JSON.stringify(body.messages || [])
+    if (model.includes('novision') && userText.includes('image_url')) {
+      send(res, 400, { error: { message: 'this model does not support image_url / vision input' } })
+      return
+    }
     const fenced = model.includes('fence') || userText.includes('fence')
-    const content = userText.includes('ping')
-      ? 'ok'
-      : userText.includes('plan-storyboard')
-        ? planPayload(fenced, userText)
-        : userText.includes('refine-shot')
-          ? refinePayload(fenced, userText)
-          : storyboardPayload(fenced, userText)
+    const content = withCharacterName(
+      userText.includes('ping')
+        ? 'ok'
+        : userText.includes('complete-synopsis')
+          ? synopsisPayload(fenced, userText)
+          : userText.includes('plan-storyboard')
+            ? planPayload(fenced, userText)
+            : userText.includes('refine-shot')
+              ? refinePayload(fenced, userText)
+              : storyboardPayload(fenced, userText),
+      userText,
+    )
     send(res, 200, {
       id: 'chatcmpl-mock',
       choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],

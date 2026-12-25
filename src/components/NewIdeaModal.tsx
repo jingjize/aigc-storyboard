@@ -1,13 +1,16 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { resizeStoryboardPlan } from '../../shared/ai/planStoryboard'
-import { planStoryboardWithFallback } from '../lib/aiClient'
+import { completeSynopsisWithFallback, planStoryboardWithFallback, uploadShotAsset } from '../lib/aiClient'
+import { compressImageBlob } from '../lib/imagePreview'
+import { MAX_CHARACTER_REFS } from '../lib/referenceImages'
 import { listTemplates } from '../lib/templates'
-import type { IdeaTag, NewIdeaForm, StoryboardPlan, StoryboardPlanShot, StyleTemplate } from '../types/storyboard'
+import type { CharacterRef, IdeaTag, NewIdeaForm, StoryboardPlan, StoryboardPlanShot, StyleTemplate } from '../types/storyboard'
 
 const TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
 const STYLE_PRESETS = ['日系赛璐璐', '电影胶片', '3D 盲盒', '赛博朋克', '写实棚拍']
 const SHOT_COUNT_PRESETS = [3, 4, 5, 6, 8, 10, 12]
 const DURATION_PRESETS = [15, 30, 45, 60]
+const DRAFT_IDEA_ID = 'draft-new-idea'
 
 interface NewIdeaModalProps {
   open: boolean
@@ -17,6 +20,32 @@ interface NewIdeaModalProps {
   initialTemplateId?: string
   onClose: () => void
   onSubmit: (form: NewIdeaForm) => void
+}
+
+interface DraftCharacterRef {
+  id: string
+  name: string
+  imageUrl: string
+  note: string
+}
+
+function uid(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function toCharacterRefs(cards: DraftCharacterRef[]): CharacterRef[] {
+  return cards
+    .filter((item) => item.imageUrl)
+    .map((item, index) => {
+      const name = item.name.trim() || `角色 ${index + 1}`
+      return {
+        id: item.id,
+        name,
+        label: name,
+        imageUrl: item.imageUrl,
+        note: item.note.trim() || undefined,
+      }
+    })
 }
 
 export function NewIdeaModal({
@@ -39,11 +68,42 @@ export function NewIdeaModal({
   const [shotCount, setShotCount] = useState(5)
   const [characterNotes, setCharacterNotes] = useState('')
   const [styleNotes, setStyleNotes] = useState('')
+  const [characterCards, setCharacterCards] = useState<DraftCharacterRef[]>([])
   const [templateId, setTemplateId] = useState<string | undefined>(preset?.id)
   const [plan, setPlan] = useState<StoryboardPlan | null>(null)
   const [planning, setPlanning] = useState(false)
+  const [completing, setCompleting] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
-  const busy = generating || planning
+  const [synopsisHint, setSynopsisHint] = useState<string | null>(null)
+  const [refError, setRefError] = useState<string | null>(null)
+  const conceptRef = useRef<HTMLTextAreaElement>(null)
+  const characterInputRef = useRef<HTMLInputElement>(null)
+  const replaceInputRef = useRef<HTMLInputElement>(null)
+  const replaceIdRef = useRef<string | null>(null)
+  const characterSectionRef = useRef<HTMLElement>(null)
+  const busy = generating || planning || completing
+
+  useEffect(() => {
+    if (!open) return
+    const nextPreset = initialTemplateId ? listTemplates(templates).find((item) => item.id === initialTemplateId) : undefined
+    setStep(1)
+    setConcept('')
+    setTitle('')
+    setTags(nextPreset ? [...nextPreset.defaultTags] : ['短视频'])
+    setVisualStyle(nextPreset?.visualStyle ?? '日系赛璐璐')
+    setTargetDurationSec(nextPreset?.defaultDurationSec ?? 45)
+    setShotCount(5)
+    setCharacterNotes('')
+    setStyleNotes('')
+    setCharacterCards([])
+    setTemplateId(nextPreset?.id)
+    setPlan(null)
+    setPlanning(false)
+    setCompleting(false)
+    setPlanError(null)
+    setSynopsisHint(null)
+    setRefError(null)
+  }, [open, initialTemplateId])
 
   useEffect(() => {
     if (!open) return
@@ -54,7 +114,85 @@ export function NewIdeaModal({
     return () => window.removeEventListener('keydown', onKey)
   }, [open, busy, onClose])
 
+  useEffect(() => {
+    if (!open || step !== 1) return
+    const onPaste = (event: ClipboardEvent) => {
+      const section = characterSectionRef.current
+      if (!section) return
+      if (!section.contains(document.activeElement) && document.activeElement !== section) return
+      const item = [...(event.clipboardData?.items ?? [])].find((entry) => entry.type.startsWith('image/'))
+      const file = item?.getAsFile()
+      if (!file) return
+      event.preventDefault()
+      void addCharacterFiles([file])
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [open, step, characterCards.length])
+
   if (!open) return null
+
+  const persistImage = async (blob: Blob, assetId: string) => {
+    const compressed = await compressImageBlob(blob)
+    const persisted = await uploadShotAsset({ ideaId: DRAFT_IDEA_ID, shotId: assetId, dataUrl: compressed })
+    return persisted ?? compressed
+  }
+
+  const addCharacterFiles = async (files: FileList | File[] | null) => {
+    const list = files ? [...files].filter((file) => file.type.startsWith('image/')) : []
+    if (!list.length) {
+      setRefError('请选择图片文件。')
+      return
+    }
+    const room = MAX_CHARACTER_REFS - characterCards.length
+    if (room <= 0) {
+      setRefError('人物参考图最多 8 张。')
+      return
+    }
+    try {
+      setRefError(null)
+      const added: DraftCharacterRef[] = []
+      for (const file of list.slice(0, room)) {
+        const id = uid()
+        const imageUrl = await persistImage(file, `char-${id}`)
+        added.push({ id, name: '', imageUrl, note: '' })
+      }
+      setCharacterCards((current) => [...current, ...added])
+    } catch {
+      setRefError('人物参考图处理失败，请换一张本地图片再试。')
+    }
+  }
+
+  const replaceCharacterFile = async (id: string, file: File | undefined) => {
+    if (!file || !file.type.startsWith('image/')) {
+      setRefError('请选择图片文件。')
+      return
+    }
+    try {
+      setRefError(null)
+      const imageUrl = await persistImage(file, `char-${id}`)
+      setCharacterCards((current) => current.map((item) => (item.id === id ? { ...item, imageUrl } : item)))
+    } catch {
+      setRefError('替换人物参考图失败，请换一张本地图片再试。')
+    }
+  }
+
+  const insertCharacterName = (name: string) => {
+    const value = name.trim()
+    if (!value) return
+    const textarea = conceptRef.current
+    const start = textarea?.selectionStart ?? concept.length
+    const end = textarea?.selectionEnd ?? concept.length
+    const next = `${concept.slice(0, start)}${value}${concept.slice(end)}`
+    setConcept(next)
+    requestAnimationFrame(() => {
+      const node = conceptRef.current
+      if (!node) return
+      const cursor = start + value.length
+      node.focus()
+      node.setSelectionRange(cursor, cursor)
+    })
+  }
 
   const applyTemplate = (template: StyleTemplate | null) => {
     if (!template) {
@@ -73,6 +211,34 @@ export function NewIdeaModal({
     )
   }
 
+  const requestCompleteSynopsis = async () => {
+    const refs = toCharacterRefs(characterCards)
+    if (!concept.trim() && !refs.length && !characterNotes.trim()) {
+      setPlanError('请先写下灵感、指定角色名或上传人物参考图。')
+      return
+    }
+    setCompleting(true)
+    setPlanError(null)
+    setSynopsisHint(null)
+    try {
+      const result = await completeSynopsisWithFallback({
+        concept,
+        title,
+        tags,
+        visualStyle,
+        characterNotes,
+        characterRefs: refs,
+      })
+      setConcept(result.synopsis)
+      if (!title.trim() && result.title) setTitle(result.title)
+      setSynopsisHint(result.warning || (result.mode === 'text' ? '已用角色设定文本模式补全梗概。' : null))
+    } catch (err) {
+      setPlanError(err instanceof Error ? err.message : '补全故事梗概失败')
+    } finally {
+      setCompleting(false)
+    }
+  }
+
   const requestPlan = async () => {
     if (!concept.trim()) {
       setPlanError('请先写下创意想法或故事梗概。')
@@ -81,6 +247,7 @@ export function NewIdeaModal({
     setPlanning(true)
     setPlanError(null)
     try {
+      const refs = toCharacterRefs(characterCards)
       const result = await planStoryboardWithFallback({
         title,
         tags,
@@ -90,6 +257,7 @@ export function NewIdeaModal({
         shotCount,
         characterNotes,
         styleNotes,
+        characterRefs: refs,
       })
       const nextPlan = resizeStoryboardPlan(result.plan, shotCount, targetDurationSec)
       setPlan(nextPlan)
@@ -150,9 +318,12 @@ export function NewIdeaModal({
       shotCount,
       characterNotes,
       styleNotes,
+      characterRefs: toCharacterRefs(characterCards),
       plan: resizeStoryboardPlan(plan, shotCount, targetDurationSec),
     })
   }
+
+  const namedCards = characterCards.filter((item) => item.name.trim() || item.imageUrl)
 
   return (
     <div
@@ -173,7 +344,7 @@ export function NewIdeaModal({
         </h2>
         <p className="mt-1 text-sm text-muted">
           {step === 1
-            ? '先写下创意想法并选好镜数与时长，再请 AI 给出分镜规划。生成后不会自动全量生图。'
+            ? '可先上传人物参考图并指定角色名，再写灵感或让 AI 结合参考图补全故事梗概。'
             : '确认或微调 AI 分镜建议后，再按方案生成完整分镜并保存。'}
         </p>
         <p className="mt-2 text-xs tracking-[0.16em] text-accent">{step === 1 ? '第 1 步 · 写想法' : '第 2 步 · 看建议'}</p>
@@ -220,9 +391,141 @@ export function NewIdeaModal({
               </div>
             </fieldset>
 
-            <label className="block text-xs text-muted">
-              创意想法 / 故事梗概
+            <section
+              ref={characterSectionRef}
+              tabIndex={0}
+              className="border border-line bg-[#fffaf2] p-3 outline-none focus:border-accent"
+              aria-label="人物参考图"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-muted">人物参考图（可指定角色）</p>
+                <button
+                  type="button"
+                  disabled={characterCards.length >= MAX_CHARACTER_REFS}
+                  onClick={() => characterInputRef.current?.click()}
+                  className="border border-line px-2 py-1 text-[11px] text-accent hover:border-accent disabled:opacity-40"
+                >
+                  上传 / 粘贴
+                </button>
+              </div>
+              <input
+                ref={characterInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                  void addCharacterFiles(event.target.files)
+                  event.target.value = ''
+                }}
+              />
+              <input
+                ref={replaceInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(event) => {
+                  const id = replaceIdRef.current
+                  if (id) void replaceCharacterFile(id, event.target.files?.[0])
+                  event.target.value = ''
+                }}
+              />
+              {characterCards.length === 0 ? (
+                <p className="mt-2 text-xs text-muted">点击上传，或聚焦此栏后 Ctrl/Cmd+V 粘贴。每张图可填写角色名。</p>
+              ) : (
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {characterCards.map((item, index) => (
+                    <article key={item.id} className="border border-line bg-surface p-2">
+                      <div className="flex gap-2">
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name.trim() || `角色 ${index + 1}`}
+                          className="h-16 w-16 shrink-0 object-cover"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <input
+                            value={item.name}
+                            onChange={(event) =>
+                              setCharacterCards((current) =>
+                                current.map((card) => (card.id === item.id ? { ...card, name: event.target.value } : card)),
+                              )
+                            }
+                            placeholder="角色名，如 小咕嘎 / 女主"
+                            className="w-full border border-line px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                            aria-label={`角色 ${index + 1} 名称`}
+                          />
+                          <input
+                            value={item.note}
+                            onChange={(event) =>
+                              setCharacterCards((current) =>
+                                current.map((card) => (card.id === item.id ? { ...card, note: event.target.value } : card)),
+                              )
+                            }
+                            placeholder="可选：一句话身份/特征"
+                            className="w-full border border-line px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                            aria-label={`角色 ${index + 1} 备注`}
+                          />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            replaceIdRef.current = item.id
+                            replaceInputRef.current?.click()
+                          }}
+                          className="text-[11px] text-accent hover:underline"
+                        >
+                          替换
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCharacterCards((current) => current.filter((card) => card.id !== item.id))}
+                          className="text-[11px] text-red-800 hover:underline"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+              {refError && <p className="mt-2 text-xs text-red-800">{refError}</p>}
+            </section>
+
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted">创意想法 / 故事梗概</p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    void requestCompleteSynopsis()
+                  }}
+                  className="border border-line px-2 py-1 text-[11px] text-accent hover:border-accent disabled:opacity-50"
+                >
+                  {completing ? '正在补全梗概…' : 'AI 结合参考图补全梗概'}
+                </button>
+              </div>
+              {namedCards.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {namedCards.map((item, index) => {
+                    const label = item.name.trim() || `角色 ${index + 1}`
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => insertCharacterName(label)}
+                        className="border border-line bg-[#fff8ef] px-2 py-0.5 text-[11px] text-ink hover:border-accent"
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
               <textarea
+                ref={conceptRef}
                 required
                 rows={5}
                 value={concept}
@@ -230,7 +533,8 @@ export function NewIdeaModal({
                 placeholder="例如：雨夜里女主在旧巷捡到一封未寄出的信，决定回到曾经离开的书店，把没说完的话讲完。"
                 className="mt-1 w-full border border-line px-3 py-2 text-sm leading-relaxed text-ink focus:border-accent focus:outline-none"
               />
-            </label>
+              {synopsisHint && <p className="mt-1 text-xs text-muted">{synopsisHint}</p>}
+            </div>
 
             <label className="block text-xs text-muted">
               可选标题
@@ -515,9 +819,13 @@ export function NewIdeaModal({
           </form>
         )}
 
-        {(planning || generating) && (
+        {(planning || generating || completing) && (
           <p className="mt-4 animate-pulse text-center text-xs text-accent">
-            {planning ? '正在根据想法整理分镜节奏与逐镜大纲…' : '正在按确认方案生成完整分镜脚本…'}
+            {completing
+              ? '正在结合人物参考图补全故事梗概…'
+              : planning
+                ? '正在根据想法整理分镜节奏与逐镜大纲…'
+                : '正在按确认方案生成完整分镜脚本…'}
           </p>
         )}
         {(planError || error) && (

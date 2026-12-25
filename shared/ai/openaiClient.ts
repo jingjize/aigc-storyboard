@@ -12,9 +12,13 @@ export class AiUpstreamError extends Error {
   }
 }
 
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
-  content: string
+  content: string | ChatContentPart[]
 }
 
 function joinUrl(baseUrl: string, path: string): string {

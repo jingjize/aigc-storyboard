@@ -76,6 +76,8 @@ export interface CharacterRef {
   id: string
   label: string
   imageUrl: string
+  name?: string
+  note?: string
 }
 
 export interface StyleRef {
@@ -102,6 +104,7 @@ export interface Idea {
   templateName?: string
   appliedTemplateKeywords?: AppliedTemplateKeywords
   characterRefs?: CharacterRef[]
+  characterRefImage?: string
   sceneRef?: SceneRef | null
   styleRef?: StyleRef | null
   attachReferenceImages?: boolean
@@ -140,5 +143,6 @@ export interface NewIdeaForm {
   shotCount?: number
   characterNotes?: string
   styleNotes?: string
+  characterRefs?: CharacterRef[]
   plan?: StoryboardPlan
 }

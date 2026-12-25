@@ -1,4 +1,6 @@
 import type { Idea, NewIdeaForm, Shot, StoryboardPlan, StyleTemplate } from '../types/storyboard'
+import { characterCastLabels } from '../../shared/ai/characterCast'
+import { buildLocalSynopsis } from '../../shared/ai/completeSynopsis'
 import { buildLocalStoryboardPlan } from '../../shared/ai/planStoryboard'
 import { applyLocalShotRefine, summarizeShot } from '../../shared/ai/refineShot'
 import { createIdeaFromForm, createIdeaFromShots } from './generateStoryboard'
@@ -113,8 +115,52 @@ export async function testAiConnectivity(target: 'llm' | 'image' | 'both' = 'bot
   return { ok: Boolean(payload.ok), results: payload.results }
 }
 
+export async function completeSynopsisWithFallback(
+  form: Pick<NewIdeaForm, 'title' | 'tags' | 'visualStyle' | 'concept' | 'characterNotes' | 'characterRefs'>,
+): Promise<{ title: string; synopsis: string; source: 'llm' | 'mock'; mode: 'vision' | 'text' | 'mock'; warning?: string }> {
+  const local = () => buildLocalSynopsis(form)
+  try {
+    const response = await fetch('/api/ai/complete-synopsis', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form),
+    })
+    if (!response.ok) {
+      const error = await readError(response)
+      throw error
+    }
+    const payload = (await response.json()) as {
+      title?: string
+      synopsis?: string
+      source?: 'llm' | 'mock'
+      mode?: 'vision' | 'text' | 'mock'
+      warning?: string
+    }
+    if (!payload.synopsis?.trim()) throw new AiClientError('梗概补全未返回有效内容。')
+    return {
+      title: payload.title?.trim() || form.title || local().title,
+      synopsis: payload.synopsis.trim(),
+      source: payload.source === 'llm' ? 'llm' : 'mock',
+      mode: payload.mode === 'vision' || payload.mode === 'text' ? payload.mode : 'mock',
+      warning: typeof payload.warning === 'string' ? payload.warning : undefined,
+    }
+  } catch (error) {
+    if (error instanceof AiClientError && error.status && error.status < 500 && error.status !== 404) throw error
+    const fallback = local()
+    return {
+      ...fallback,
+      source: 'mock',
+      mode: 'mock',
+      warning: error instanceof Error ? error.message : '无法连接本地 AI 代理，已回退到本地模拟补全。',
+    }
+  }
+}
+
 export async function planStoryboardWithFallback(
-  form: Pick<NewIdeaForm, 'title' | 'tags' | 'visualStyle' | 'targetDurationSec' | 'concept' | 'shotCount' | 'characterNotes' | 'styleNotes'>,
+  form: Pick<
+    NewIdeaForm,
+    'title' | 'tags' | 'visualStyle' | 'targetDurationSec' | 'concept' | 'shotCount' | 'characterNotes' | 'styleNotes' | 'characterRefs'
+  >,
 ): Promise<{ plan: StoryboardPlan; source: 'llm' | 'mock'; warning?: string }> {
   const local = () =>
     buildLocalStoryboardPlan({
@@ -125,6 +171,7 @@ export async function planStoryboardWithFallback(
       targetDurationSec: form.targetDurationSec,
       shotCount: form.shotCount,
       characterNotes: form.characterNotes,
+      characterLabels: characterCastLabels(form.characterRefs),
       styleNotes: form.styleNotes,
     })
 

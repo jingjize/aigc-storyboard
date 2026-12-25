@@ -59,6 +59,7 @@ export function toExportJson(idea: Idea) {
     templateId: idea.templateId ?? null,
     templateName: idea.templateName ?? null,
     characterRefs: idea.characterRefs ?? [],
+    characterRefImage: idea.characterRefImage ?? idea.characterRefs?.[0]?.imageUrl ?? null,
     sceneRef: idea.sceneRef ?? null,
     styleRef: idea.styleRef ?? null,
     attachReferenceImages: idea.attachReferenceImages ?? null,

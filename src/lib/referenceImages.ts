@@ -25,7 +25,7 @@ export function ideaSceneLabel(idea: Pick<Idea, 'sceneRef'>): string | undefined
 export function ideaPromptContext(idea: Idea) {
   return {
     visualStyle: idea.visualStyle,
-    characterLabels: idea.characterRefs?.map((item) => item.label),
+    characterLabels: idea.characterRefs?.map((item) => item.name || item.label),
     styleLabel: idea.styleRef?.label,
     sceneLabel: ideaSceneLabel(idea),
   }
@@ -35,7 +35,7 @@ export function collectIdeaReferenceImages(idea: Idea): GenerateImageReference[]
   const refs: GenerateImageReference[] = []
   for (const item of idea.characterRefs ?? []) {
     if (!item.imageUrl) continue
-    refs.push({ kind: 'character', label: item.label, imageUrl: item.imageUrl })
+    refs.push({ kind: 'character', label: item.name || item.label, imageUrl: item.imageUrl })
   }
   if (idea.sceneRef?.imageUrl) {
     refs.push({
