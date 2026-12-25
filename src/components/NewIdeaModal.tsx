@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { analyzeDialoguePacing, formatDialoguePacingHint, planShotDialogue } from '../../shared/ai/dialoguePacing'
 import { resizeStoryboardPlan } from '../../shared/ai/planStoryboard'
 import { completeSynopsisWithFallback, planStoryboardWithFallback, uploadShotAsset } from '../lib/aiClient'
 import { compressImageBlob } from '../lib/imagePreview'
@@ -348,11 +349,43 @@ export function NewIdeaModal({
     })
   }
 
+  const setPlanDuration = (index: number, durationSec: number) => {
+    setPlan((current) => {
+      if (!current) return current
+      const shots = current.shots.map((shot, shotIndex) => (shotIndex === index ? { ...shot, durationSec } : shot))
+      const targetDurationSec = Math.max(shots.length, shots.reduce((sum, shot) => sum + shot.durationSec, 0))
+      setTargetDurationSec(targetDurationSec)
+      setDurationInput(String(targetDurationSec))
+      return { ...current, shots, targetDurationSec, shotCount: shots.length }
+    })
+  }
+
+  const alignAllDurationsToDialogue = () => {
+    setPlan((current) => {
+      if (!current) return current
+      const shots = current.shots.map((shot) => {
+        const pacing = analyzeDialoguePacing(planShotDialogue(shot), shot.durationSec)
+        if (!pacing.recommendedDurationSec || !pacing.isTight) return shot
+        return { ...shot, durationSec: pacing.recommendedDurationSec }
+      })
+      const targetDurationSec = Math.max(shots.length, shots.reduce((sum, shot) => sum + shot.durationSec, 0))
+      setTargetDurationSec(targetDurationSec)
+      setDurationInput(String(targetDurationSec))
+      setPlanDurationInputs(Object.fromEntries(shots.map((shot, index) => [index, String(shot.durationSec)])))
+      return { ...current, shots, targetDurationSec, shotCount: shots.length }
+    })
+  }
+
   const handleGenerate = (event: FormEvent) => {
     event.preventDefault()
     if (!plan) return
-    const nextCount = clampShotCount(Number(shotCountInput), shotCount)
-    const nextDuration = clampDuration(Number(durationInput), nextCount, targetDurationSec)
+    const shots = plan.shots.map((shot, index) => {
+      const durationSec = Math.max(1, Math.round(Number(planDurationInputs[index])) || shot.durationSec || 1)
+      const dialogue = planShotDialogue(shot)
+      return { ...shot, durationSec, dialogue, dialogueIntent: dialogue }
+    })
+    const nextCount = shots.length
+    const nextDuration = Math.max(nextCount, shots.reduce((sum, shot) => sum + shot.durationSec, 0))
     onSubmit({
       title: title.trim() || plan.title,
       tags,
@@ -364,7 +397,7 @@ export function NewIdeaModal({
       characterNotes,
       styleNotes,
       characterRefs: toCharacterRefs(characterCards),
-      plan: resizeStoryboardPlan(plan, nextCount, nextDuration),
+      plan: { ...plan, shots, shotCount: nextCount, targetDurationSec: nextDuration },
     })
   }
 
@@ -746,6 +779,19 @@ export function NewIdeaModal({
                   推荐 {plan.shotCount} 镜 · 合计 {plan.targetDurationSec}s
                 </p>
                 <p className="mt-2 text-sm leading-relaxed text-ink">{plan.pacing}</p>
+                {plan.shots.some((shot) => analyzeDialoguePacing(planShotDialogue(shot), shot.durationSec).isTight) && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-accent/40 bg-[#fff8ef] px-3 py-2">
+                    <p className="text-xs text-accent">有镜头的台词超出当前时长，说完前就切画面的风险较高。</p>
+                    <button
+                      type="button"
+                      data-testid="plan-align-all"
+                      onClick={alignAllDurationsToDialogue}
+                      className="border border-accent px-2 py-1 text-xs text-accent hover:bg-white"
+                    >
+                      全部按台词对齐时长
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -821,23 +867,25 @@ export function NewIdeaModal({
                       />
                     </label>
                     <label className="block text-xs text-muted">
-                      建议时长（秒）
+                      时长（秒）
                       <input
                         type="number"
                         min={1}
+                        data-testid={`plan-shot-duration-${index}`}
+                        aria-label={`第 ${index + 1} 镜时长（秒）`}
                         value={planDurationInputs[index] ?? String(shot.durationSec)}
                         onChange={(event) => {
                           const raw = event.target.value
                           setPlanDurationInputs((current) => ({ ...current, [index]: raw }))
                           const next = Number(raw)
                           if (raw !== '' && Number.isFinite(next) && next >= 1) {
-                            updatePlanShot(index, { durationSec: Math.max(1, Math.round(next)) })
+                            setPlanDuration(index, Math.max(1, Math.round(next)))
                           }
                         }}
                         onBlur={() => {
                           const durationSec = Math.max(1, Math.round(Number(planDurationInputs[index])) || shot.durationSec || 1)
                           setPlanDurationInputs((current) => ({ ...current, [index]: String(durationSec) }))
-                          updatePlanShot(index, { durationSec })
+                          setPlanDuration(index, durationSec)
                         }}
                         className="mt-1 w-full border border-line px-2 py-1.5 text-sm text-ink focus:border-accent focus:outline-none"
                       />
@@ -853,14 +901,40 @@ export function NewIdeaModal({
                     />
                   </label>
                   <label className="mt-2 block text-xs text-muted">
-                    台词意图
+                    台词
                     <textarea
                       rows={2}
-                      value={shot.dialogueIntent}
-                      onChange={(event) => updatePlanShot(index, { dialogueIntent: event.target.value })}
+                      data-testid={`plan-shot-dialogue-${index}`}
+                      aria-label={`第 ${index + 1} 镜台词`}
+                      value={planShotDialogue(shot)}
+                      onChange={(event) => {
+                        const dialogue = event.target.value
+                        updatePlanShot(index, { dialogue, dialogueIntent: dialogue })
+                      }}
                       className="mt-1 w-full border border-line px-2 py-1.5 text-sm text-ink focus:border-accent focus:outline-none"
                     />
                   </label>
+                  {(() => {
+                    const pacing = analyzeDialoguePacing(planShotDialogue(shot), shot.durationSec)
+                    if (!pacing.isTight || !pacing.recommendedDurationSec) return null
+                    return (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border border-accent/40 bg-[#fff8ef] px-2 py-2" data-testid={`plan-pacing-warning-${index}`}>
+                        <p className="text-xs text-accent">{formatDialoguePacingHint(pacing)}</p>
+                        <button
+                          type="button"
+                          data-testid={`plan-stretch-${index}`}
+                          onClick={() => {
+                            const durationSec = pacing.recommendedDurationSec || shot.durationSec
+                            setPlanDurationInputs((current) => ({ ...current, [index]: String(durationSec) }))
+                            setPlanDuration(index, durationSec)
+                          }}
+                          className="border border-accent px-2 py-1 text-xs text-accent hover:bg-white"
+                        >
+                          拉长到 {pacing.recommendedDurationSec} 秒
+                        </button>
+                      </div>
+                    )
+                  })()}
                 </article>
               ))}
             </div>

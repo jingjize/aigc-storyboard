@@ -1,9 +1,10 @@
 import type { CameraMove, Shot, ShotScale, StoryboardPlan, StyleTemplate } from '../../src/types/storyboard'
 import { applyTemplateKeywords } from './templateKeywords'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
+import { planShotDialogue } from './dialoguePacing'
 import { enrichShotPrompts, type PromptReferenceContext } from './promptCanon'
 import { fallbackMove, fallbackScale } from './storyboardPrompt'
-import { normalizeBeats } from './shotBeats'
+import { ensureDialoguePacingBeats, normalizeBeats } from './shotBeats'
 
 export class StoryboardParseError extends Error {
   constructor(message: string) {
@@ -132,7 +133,7 @@ export function parseStoryboardContent(
       cameraMove: '固定',
       durationSec: planShot?.durationSec,
       sceneDescription: planShot?.visual || `镜头 ${alignedRecords.length + 1}`,
-      subtitle: planShot?.dialogueIntent || '无台词，仅环境音',
+      subtitle: planShotDialogue(planShot),
     })
   }
   const plannedDurations = options.plan?.shots.map((shot) => shot.durationSec)
@@ -143,16 +144,34 @@ export function parseStoryboardContent(
     const sceneDescription =
       pickString(record, ['sceneDescription', 'description', '画面描述', '画面', 'scene']) ||
       `镜头 ${index + 1}：围绕「${options.visualStyle}」展开画面。`
-    const subtitle = pickString(record, ['subtitle', 'dialogue', 'narration', '台词', '旁白', '字幕'])
+    const plannedDialogue = options.plan?.shots[index] ? planShotDialogue(options.plan.shots[index]) : ''
+    const lockPlanDialogue = Boolean(plannedDialogue)
+    const subtitle = plannedDialogue || pickString(record, ['subtitle', 'dialogue', 'narration', '台词', '旁白', '字幕'])
     const audio = pickString(record, ['audio', 'bgm', 'sfx', '音效', 'BGM', '音效/BGM'])
     let imagePrompt =
       pickString(record, ['imagePromptZh', 'imagePrompt', 'image_prompt', '生图 Prompt', '生图Prompt', 'prompt']) ||
       `分镜画面，${options.visualStyle}，电影感构图 --ar 16:9`
-    let videoPrompt = pickString(record, ['videoPromptZh', 'videoPrompt', 'video_prompt', '生视频 Prompt', '生视频Prompt'])
+    let videoPrompt = lockPlanDialogue
+      ? ''
+      : pickString(record, ['videoPromptZh', 'videoPrompt', 'video_prompt', '生视频 Prompt', '生视频Prompt'])
     let imagePromptEn = pickString(record, ['imagePromptEn', 'image_prompt_en', 'englishImagePrompt'])
-    let videoPromptEn = pickString(record, ['videoPromptEn', 'video_prompt_en', 'englishVideoPrompt'])
-    const durationSec = Math.max(1, Math.round(duration ?? plannedDurations?.[index] ?? fallbackDurations[index] ?? 5))
-    const beats = normalizeBeats(record.beats ?? record.时间段 ?? record.节拍, durationSec)
+    let videoPromptEn = lockPlanDialogue ? '' : pickString(record, ['videoPromptEn', 'video_prompt_en', 'englishVideoPrompt'])
+    const durationSec = Math.max(
+      1,
+      Math.round(
+        plannedDurations?.[index] ?? duration ?? fallbackDurations[index] ?? 5,
+      ),
+    )
+    const beats = ensureDialoguePacingBeats(
+      {
+        scale: normalizeScale(pickString(record, ['scale', 'shotScale', '景别']), index, options.template),
+        cameraMove: normalizeMove(pickString(record, ['cameraMove', 'camera', '运镜']), index, options.template),
+        durationSec,
+        sceneDescription,
+        subtitle,
+        beats: lockPlanDialogue ? undefined : normalizeBeats(record.beats ?? record.时间段 ?? record.节拍, durationSec),
+      },
+    )
 
     if (!imagePrompt.includes('--ar 16:9')) {
       imagePrompt = `${imagePrompt} --ar 16:9`
@@ -197,7 +216,7 @@ export function parseStoryboardContent(
   })
 
   const total = shots.reduce((sum, shot) => sum + shot.durationSec, 0)
-  if (total === options.targetDurationSec) return shots
+  if (options.plan?.shots.length || total === options.targetDurationSec) return shots
   const redistributed = distributeDurations(options.targetDurationSec, shots.length)
   return shots.map((shot, index) => {
     const enriched = enrichShotPrompts(

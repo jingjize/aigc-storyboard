@@ -1,5 +1,6 @@
 import type { CameraMove, Shot, ShotScale } from '../../src/types/storyboard'
 import { formatVideoPromptAudioLine, promptHasDefaultNoBgmLine, userRequestedBgm } from './audioCanon'
+import { countSpokenChars } from './dialoguePacing'
 import {
   buildReferenceInstruction,
   enrichImagePrompt,
@@ -10,7 +11,7 @@ import {
 } from './promptCanon'
 import { extractJsonText, StoryboardParseError } from './parseStoryboard'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
-import { applyComposedVideoPrompts, deriveBeatsFromShot, normalizeBeats, shouldRecomposeVideoPrompt, syncShotFromBeats } from './shotBeats'
+import { applyComposedVideoPrompts, deriveBeatsFromShot, ensureAntiRushLine, normalizeBeats, shouldRecomposeVideoPrompt, syncShotFromBeats } from './shotBeats'
 
 export type RefineShotScope = 'all' | 'video' | 'image'
 
@@ -148,7 +149,9 @@ function ensureVideoPromptGuards(
   if (!allowBgm && !promptHasDefaultNoBgmLine(next)) {
     next = `${next}\n${formatVideoPromptAudioLine(shot.audio, language, false)}`
   }
-  return next
+  const hasSpoken =
+    countSpokenChars(shot.subtitle) > 0 || (shot.beats ?? []).some((beat) => countSpokenChars(beat.dialogue || '') > 0)
+  return ensureAntiRushLine(next, language, hasSpoken)
 }
 
 function keepOrComposeVideoPrompt(
@@ -229,6 +232,8 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
         'imagePrompt / imagePromptEn 不要输出 --ar 16:9 这类 Midjourney 命令行参数，画幅已由接口参数控制。',
         '默认不要 BGM / 背景音乐 / 配乐，仅保留环境音、拟音、动作音效。只有修改指令明确要求加 BGM/配乐时才写 BGM。',
         '必须保留人物/画风参考，以及精确台词：谁说话 + 带引号原话 + 口型提示。无台词则写无台词，仅环境音。',
+        '语速硬约束：若本镜有台词，durationSec 必须满足 >= ceil(台词字数 / 3.5) + 1。含台词节拍优先分配足够秒数；切画面放到后段无台词缓冲。',
+        '有台词的节拍必须写防抢跑约束：中文「说话段保持镜头对准说话人，完整说完本段台词后再切画面」，英文「Keep camera on the speaker until the line finishes before cutting」。后续无台词切镜段必须明确标出无台词。',
         input.idea.sceneLabel !== undefined
           ? '已提供场景参考图，中英文 Prompt 必须写：场景严格参考场景参考图中的空间布局与光影 / Scene strictly follows the scene reference image\'s layout and lighting。'
           : '未提供场景参考图时不要写场景参考图说明。',

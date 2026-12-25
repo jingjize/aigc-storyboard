@@ -1,4 +1,5 @@
 import type { CameraMove, IdeaTag, ShotScale, StoryboardPlan, StyleTemplate } from '../../src/types/storyboard'
+import { ANTI_RUSH_EN, ANTI_RUSH_ZH, planShotDialogue } from './dialoguePacing'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 
 export interface StoryboardPromptInput {
@@ -34,10 +35,10 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
       : input.plan?.shotCount || suggestShotCount(input.targetDurationSec)
   const planBlock = input.plan?.shots?.length
     ? [
-        '已确认的逐镜规划大纲，必须按此数量与节奏生成，不要擅自增减镜头：',
+        '已确认的逐镜规划大纲，必须按此数量、时长与台词生成，不要擅自增减镜头，不要缩短用户确认的秒数，不要改写用户确认的原话：',
         ...input.plan.shots.map(
           (shot) =>
-            `${shot.index}. ${shot.stage} / ${shot.durationSec}s / 画面：${shot.visual} / 台词意图：${shot.dialogueIntent}`,
+            `${shot.index}. ${shot.stage} / ${shot.durationSec}s / 画面：${shot.visual} / 台词：${planShotDialogue(shot)}`,
         ),
       ].join('\n')
     : '未提供逐镜大纲，请按目标时长与镜头数自行规划。'
@@ -91,6 +92,9 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
         'subtitle 与中英文 videoPrompt 中的台词必须精确，不能含糊概括。有人说话时必须写明：谁说话 + 精确原话（带引号）+ 语气/口型提示。',
         '台词示例：女主微抬头看向镜头，轻声说“如果记忆也会下雨，我想它永远不会停。”，口型与台词同步。英文版保留同一句精确原话。',
         '没有台词的纯画面镜头必须明确标注：无台词，仅环境音。英文版写 no dialogue, ambient sound only。',
+        '若提供了已确认规划，必须严格锁定每镜 durationSec 与非空 dialogue/台词，不得缩减时长或篡改原话。',
+        `有台词的节拍必须写防抢跑约束：中文「${ANTI_RUSH_ZH}」，英文「${ANTI_RUSH_EN}」。后续无台词切镜段必须明确标出无台词。`,
+        '拆分多节拍时，含台词的节拍优先分配足够说完台词的秒数；若总时长足够，把切镜/环视放到后面的无台词段。',
         `必须恰好生成 ${shotCount} 个镜头，所有镜头 durationSec 之和必须等于 ${input.targetDurationSec}。`,
       ].join('\n'),
     },

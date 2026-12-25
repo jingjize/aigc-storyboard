@@ -122,6 +122,7 @@ export interface StoryboardPlanShot {
   durationSec: number
   visual: string
   dialogueIntent: string
+  dialogue?: string
 }
 
 export interface StoryboardPlan {

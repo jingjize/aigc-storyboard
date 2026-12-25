@@ -1,4 +1,5 @@
 import type { IdeaTag, StoryboardPlan, StoryboardPlanShot, StoryboardStage } from '../../src/types/storyboard'
+import { analyzeDialoguePacing, planShotDialogue } from './dialoguePacing'
 import { extractJsonText, StoryboardParseError } from './parseStoryboard'
 import { suggestShotCount } from './storyboardPrompt'
 
@@ -88,23 +89,30 @@ export function buildLocalStoryboardPlan(raw: Partial<PlanStoryboardInput> & { i
   const speaker = input.characterLabels?.[0] || '角色'
   const shots: StoryboardPlanShot[] = Array.from({ length: shotCount }, (_, index) => {
     const stage = stageForIndex(index, shotCount)
+    const dialogue =
+      stage === '开场' || stage === '收尾'
+        ? '无台词，仅环境音'
+        : `${speaker}轻声说“我们先把这一步走完。”，口型与台词同步`
+    const pacing = analyzeDialoguePacing(dialogue, durations[index])
     return {
       index: index + 1,
       stage,
-      durationSec: durations[index],
+      durationSec: pacing.recommendedDurationSec ? Math.max(durations[index], pacing.recommendedDurationSec) : durations[index],
       visual: `${stage}：围绕「${concept}」展开第 ${index + 1} 镜核心画面与动作。`,
-      dialogueIntent:
-        stage === '开场' || stage === '收尾'
-          ? '无台词，仅环境音，用画面交代气氛。'
-          : `${speaker}用一句精确台词推进「${concept}」的情绪，写明谁说话与原话。`,
+      dialogue,
+      dialogueIntent: dialogue,
     }
   })
+  const targetDurationSec = Math.max(
+    input.targetDurationSec ?? 30,
+    shots.reduce((sum, shot) => sum + shot.durationSec, 0),
+  )
   return {
     title,
     visualStyle: input.visualStyle || '电影感写实',
     shotCount,
-    targetDurationSec: input.targetDurationSec ?? 30,
-    pacing: `按 ${shotCount} 镜、合计 ${input.targetDurationSec ?? 30} 秒推进：开场建立，中段转折，高潮释放，收尾落地。`,
+    targetDurationSec,
+    pacing: `按 ${shotCount} 镜、合计 ${targetDurationSec} 秒推进：开场建立，中段转折，高潮释放，收尾落地。`,
     shots,
   }
 }
@@ -117,10 +125,12 @@ export function buildPlanStoryboardMessages(input: PlanStoryboardInput): Array<{
       content: [
         '你是分镜规划导演。只输出 JSON，不要解释。',
         'JSON 结构必须是：{"title","visualStyle","shotCount","targetDurationSec","pacing","shots":[...]}。',
-        'shots 每项必须包含：index, stage, durationSec, visual, dialogueIntent。',
+        'shots 每项必须包含：index, stage, durationSec, visual, dialogue, dialogueIntent。',
         `stage 优先使用：${STAGES.join('、')}。`,
-        'shotCount 必须等于 shots 数量，durationSec 之和应等于 targetDurationSec。',
-        'visual 写核心画面与动作概要，dialogueIntent 写台词意图；无台词时明确写无台词。',
+        'shotCount 必须等于 shots 数量，durationSec 之和应等于 targetDurationSec。每镜 durationSec 必须 >= 1。',
+        'visual 写核心画面与动作概要。dialogue 必须写精确台词（谁说话 + 带引号原话），无台词时明确写「无台词，仅环境音」。dialogueIntent 与 dialogue 保持一致。',
+        '语速硬约束：每镜若有台词，必须满足 durationSec >= ceil(台词字数 / 3.5) + 1。中文按字计，英文按词折算；统计时忽略说话人前缀、口型说明和标点。不要把超过当前秒数容量的长台词塞进短镜头。',
+        '如果镜头内需要切画面，把说话放在前段，切画面放在后段无台词缓冲，确保说完再切。',
         '默认不要 BGM / 背景音乐 / 配乐。规划里如提到声音，只写环境音、拟音或动作音效；只有用户在创意想法中明确要求 BGM/配乐时才规划配乐。',
         '如果提供了指定角色名，分镜大纲、台词意图和说话人都必须使用这些角色名，不要擅自改名。',
       ].join('\n'),
@@ -159,7 +169,8 @@ export function resizeStoryboardPlan(
       stage: existing?.stage || stageForIndex(index, count),
       durationSec: durations[index],
       visual: existing?.visual || `第 ${index + 1} 镜核心画面与动作。`,
-      dialogueIntent: existing?.dialogueIntent || '无台词，仅环境音',
+      dialogue: planShotDialogue(existing),
+      dialogueIntent: planShotDialogue(existing),
     }
   })
   return {
@@ -182,30 +193,35 @@ export function parseStoryboardPlan(raw: string, fallback: PlanStoryboardInput):
   if (!root) throw new StoryboardParseError('分镜规划 JSON 根节点必须是对象。')
   const local = buildLocalStoryboardPlan(fallback)
   const list = Array.isArray(root.shots) ? root.shots : []
-  const shots = list
-    .map((item, index) => {
-      const record = asRecord(item)
-      if (!record) return null
-      return {
+  const shots: StoryboardPlanShot[] = list.flatMap((item, index) => {
+    const record = asRecord(item)
+    if (!record) return []
+    const dialogue =
+      pickString(record, ['dialogue', 'dialogueIntent', '台词', '台词意图']) ||
+      planShotDialogue(local.shots[index]) ||
+      '无台词，仅环境音'
+    return [
+      {
         index: pickNumber(record, ['index', 'order', '序号']) ?? index + 1,
         stage: pickString(record, ['stage', 'beat', '阶段', '阶段定位']) || local.shots[index]?.stage || '铺垫',
         durationSec: Math.max(1, Math.round(pickNumber(record, ['durationSec', 'duration', '时长']) ?? local.shots[index]?.durationSec ?? 5)),
         visual: pickString(record, ['visual', 'scene', '画面', '核心画面']) || local.shots[index]?.visual || `第 ${index + 1} 镜画面`,
-        dialogueIntent:
-          pickString(record, ['dialogueIntent', 'dialogue', '台词意图', '台词']) || local.shots[index]?.dialogueIntent || '无台词，仅环境音',
-      }
-    })
-    .filter((item): item is StoryboardPlanShot => Boolean(item))
+        dialogue,
+        dialogueIntent: dialogue,
+      },
+    ]
+  })
   const shotCount = shots.length || local.shotCount
+  const summed = shots.reduce((sum, shot) => sum + shot.durationSec, 0)
   const targetDurationSec =
     pickNumber(root, ['targetDurationSec', 'duration', '总时长']) ??
-    shots.reduce((sum, shot) => sum + shot.durationSec, 0) ??
+    summed ??
     local.targetDurationSec
   return {
     title: pickString(root, ['title', '标题']) || local.title,
     visualStyle: pickString(root, ['visualStyle', 'style', '风格']) || local.visualStyle,
     shotCount,
-    targetDurationSec: Math.max(shotCount, Math.round(targetDurationSec)),
+    targetDurationSec: Math.max(shotCount, summed, Math.round(targetDurationSec)),
     pacing: pickString(root, ['pacing', 'rhythm', '节奏', '整体节奏']) || local.pacing,
     shots: shots.length ? shots : local.shots,
   }

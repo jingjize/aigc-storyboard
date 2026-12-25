@@ -93,6 +93,13 @@ function assertBeatVideoPrompt(shot, label) {
     prompt.includes('无台词') || (/[“"].+[”"]/.test(prompt) && /(说|台词)/.test(prompt)),
     `${label} videoPrompt missing precise dialogue: ${prompt}`,
   )
+  if (/[“"「『].+[”"」』]/.test(prompt)) {
+    assert(prompt.includes('完整说完本段台词后再切画面'), `${label} videoPrompt missing anti-rush constraint: ${prompt}`)
+    assert(
+      promptEn.includes('Keep camera on the speaker until the line finishes before cutting'),
+      `${label} videoPromptEn missing anti-rush constraint: ${promptEn}`,
+    )
+  }
   assert(prompt.includes('无 BGM，保留音效：'), `${label} videoPrompt missing default no-BGM SFX line: ${prompt}`)
   assert(!/(?:BGM|背景音乐|配乐)/.test(prompt.replace(/无 BGM/g, '')), `${label} videoPrompt still mentions BGM: ${prompt}`)
   assert(promptEn.includes('style reference') || promptEn.includes('character'), `${label} videoPromptEn missing reference: ${promptEn}`)
@@ -191,6 +198,24 @@ try {
   })
   const { parseStoryboardContent } = await import(bundled)
   const { composeVideoPromptFromBeats, deriveBeatsFromShot, normalizeBeats, rescaleBeats } = await import(beatsBundled)
+  const pacingBundled = join(workdir, 'dialogue-pacing.mjs')
+  await build({
+    entryPoints: ['shared/ai/dialoguePacing.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: pacingBundled,
+  })
+  const { analyzeDialoguePacing, countSpokenChars } = await import(pacingBundled)
+  const prefixed = analyzeDialoguePacing('大肥鱼：今晚吃什么', 2)
+  assert(countSpokenChars('大肥鱼：今晚吃什么') === 5, `speaker prefix should be ignored, got ${countSpokenChars('大肥鱼：今晚吃什么')}`)
+  assert(prefixed.recommendedDurationSec === Math.ceil(5 / 3.5) + 1, 'recommended duration should follow 3.5 chars/sec plus 1')
+  assert(prefixed.isTight === true, '2s should be tight for a 5-character line')
+  const silent = analyzeDialoguePacing('无台词，仅环境音', 1)
+  assert(silent.spokenChars === 0 && silent.recommendedDurationSec === null && silent.isTight === false, 'no-dialogue placeholder should not warn')
+  const longLine = analyzeDialoguePacing('女主轻声说“今晚的风好像把那封旧信吹回来了。”，口型与台词同步', 2)
+  assert(longLine.spokenChars === 15, `quoted line should count 15 spoken chars, got ${longLine.spokenChars}`)
+  assert(longLine.recommendedDurationSec === 6 && longLine.isTight, '15-character line at 2s should recommend 6s')
   const audioBundled = join(workdir, 'audio-canon.mjs')
   await build({
     entryPoints: ['shared/ai/audioCanon.ts'],
@@ -713,7 +738,7 @@ try {
     assert(!String(shot.videoPrompt).includes('场景严格参考场景参考图'), `videoPrompt should omit scene reference when unset: ${shot.videoPrompt}`)
     assertBeatVideoPrompt(shot, 'generated shot')
     assert(
-      String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /\d+\s*-\s*\d+s/.test(String(shot.subtitle))),
+      String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /(说|台词|\d+\s*-\s*\d+s)/.test(String(shot.subtitle))),
       `subtitle missing precise dialogue: ${shot.subtitle}`,
     )
     assert(String(shot.imagePromptEn || '').includes('character reference'), `imagePromptEn missing: ${shot.imagePromptEn}`)
@@ -774,6 +799,57 @@ try {
     `1s generated beat should be 0-1s: ${JSON.stringify(generateOne.payload.shots[0].beats)}`,
   )
   assert(String(generateOne.payload.shots[0].videoPrompt).includes('0-1s｜') || String(generateOne.payload.shots[0].videoPrompt).includes('0-1s'), '1s videoPrompt should include 0-1s beat')
+
+  const lockedLine = '女主轻声说“今晚的风好像把那封旧信吹回来了。”，口型与台词同步'
+  const lockedPlan = {
+    title: '锁定台词',
+    visualStyle: '水彩绘本',
+    shotCount: 1,
+    targetDurationSec: 6,
+    pacing: '单镜说完再切',
+    shots: [
+      {
+        index: 1,
+        stage: '开场',
+        durationSec: 6,
+        visual: '雨夜巷口，女主把这句话说完。',
+        dialogue: lockedLine,
+        dialogueIntent: lockedLine,
+      },
+    ],
+  }
+  const lockedGenerate = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '锁定台词',
+      concept: '一镜说完再切画面。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 6,
+      shotCount: 1,
+      tags: ['短视频'],
+      plan: lockedPlan,
+    }),
+  })
+  assert(lockedGenerate.response.ok, `locked generate failed: ${JSON.stringify(lockedGenerate.payload)}`)
+  assert(lockedGenerate.payload.shots.length === 1, 'locked generate should keep one shot')
+  assert(lockedGenerate.payload.shots[0].durationSec === 6, `locked generate should keep duration 6, got ${lockedGenerate.payload.shots[0].durationSec}`)
+  assert(String(lockedGenerate.payload.shots[0].subtitle).includes('今晚的风好像把那封旧信吹回来了'), 'locked generate should keep the confirmed line')
+  assert(
+    String(lockedGenerate.payload.shots[0].beats?.[0]?.dialogue || '').includes('今晚的风好像把那封旧信吹回来了'),
+    `locked generate should keep the confirmed line on the speaking beat: ${JSON.stringify(lockedGenerate.payload.shots[0].beats)}`,
+  )
+  assert(
+    String(lockedGenerate.payload.shots[0].videoPrompt).includes('今晚的风好像把那封旧信吹回来了'),
+    `locked videoPrompt should keep the confirmed line: ${lockedGenerate.payload.shots[0].videoPrompt}`,
+  )
+  assert(
+    !String(lockedGenerate.payload.shots[0].videoPrompt).includes('好像把旧信又吹回来了'),
+    'locked videoPrompt should not replace the confirmed line with the model default line',
+  )
+  assert(String(lockedGenerate.payload.shots[0].videoPrompt).includes('完整说完本段台词后再切画面'), `locked videoPrompt missing anti-rush: ${lockedGenerate.payload.shots[0].videoPrompt}`)
+  assert(String(lockedGenerate.payload.shots[0].videoPromptEn || '').includes('Keep camera on the speaker until the line finishes before cutting'), 'locked English prompt missing anti-rush')
+  assert(String(lockedGenerate.payload.shots[0].videoPrompt).includes('无 BGM，保留音效：'), 'locked prompt should keep default no-BGM SFX line')
   assert(planLlm.payload.plan.pacing, 'llm plan missing pacing')
 
   const synopsisAsset = await jsonFetch('/api/assets', {
@@ -946,7 +1022,7 @@ try {
     assert(String(shot.imagePromptEn || '').includes('character reference'), `planned imagePromptEn missing: ${shot.imagePromptEn}`)
     assertBeatVideoPrompt(shot, 'planned shot')
     assert(
-      String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /\d+\s*-\s*\d+s/.test(String(shot.subtitle))),
+      String(shot.subtitle).includes('无台词') || (/[“"].+[”"]/.test(String(shot.subtitle)) && /(说|台词|\d+\s*-\s*\d+s)/.test(String(shot.subtitle))),
       `planned subtitle missing precise dialogue: ${shot.subtitle}`,
     )
   }

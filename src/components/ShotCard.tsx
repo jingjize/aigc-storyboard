@@ -11,11 +11,13 @@ import {
   BEAT_SHOT_TYPES,
   createBeat,
   deriveBeatsFromShot,
+  extendBeatToRecommendedDuration,
   promptsMatchBeats,
   rescaleBeats,
   summarizeBeatBadges,
   syncShotFromBeats,
 } from '../../shared/ai/shotBeats'
+import { analyzeDialoguePacing, formatDialoguePacingHint } from '../../shared/ai/dialoguePacing'
 import { refineShotWithFallback } from '../lib/aiClient'
 import type { GenerateImageReference } from '../lib/aiClient'
 import type { Shot, ShotBeat, TemplatePreviewTint } from '../types/storyboard'
@@ -573,6 +575,26 @@ export function ShotCard({
                   >
                     删除
                   </button>
+                  {(() => {
+                    const pacing = analyzeDialoguePacing(beat.dialogue || '', beat.endSec - beat.startSec)
+                    if (!pacing.isTight || !pacing.recommendedDurationSec) return null
+                    return (
+                      <div className="md:col-span-7 flex flex-wrap items-center justify-between gap-2 border border-accent/40 bg-[#fff8ef] px-2 py-1" data-testid={`beat-pacing-warning-${beat.id}`}>
+                        <p className="text-[11px] text-accent">{formatDialoguePacingHint(pacing)}</p>
+                        <button
+                          type="button"
+                          data-testid={`beat-stretch-${beat.id}`}
+                          onClick={() => {
+                            const stretched = extendBeatToRecommendedDuration(beats, beat.id)
+                            updateBeats(stretched.beats, stretched.durationSec)
+                          }}
+                          className="border border-accent px-2 py-1 text-[11px] text-accent hover:bg-white"
+                        >
+                          自动拉长本段
+                        </button>
+                      </div>
+                    )
+                  })()}
                 </div>
               ))}
             </div>

@@ -136,8 +136,38 @@ function pickNumber(text, patterns, fallback) {
   return fallback
 }
 
+function spokenNeed(dialogue) {
+  const quoted = String(dialogue || '').match(/[“"「『](.+?)[”"」』]/)?.[1] || ''
+  const spoken = quoted.replace(/[，。！？、,.!?\s]/g, '')
+  if (!spoken || /无台词|仅环境音/.test(dialogue || '')) return 0
+  return Math.ceil(spoken.length / 3.5) + 1
+}
+
 function buildBeats(durationSec, scale, cameraMove, scene, dialogue) {
   const end = Math.max(1, durationSec)
+  const need = spokenNeed(dialogue)
+  if (need > 0 && end > need) {
+    return [
+      {
+        id: 'beat-1',
+        startSec: 0,
+        endSec: need,
+        shotType: scale,
+        cameraMove,
+        action: `${scene}，镜头对准说话人，把这句台词完整说完。`,
+        dialogue,
+      },
+      {
+        id: 'beat-2',
+        startSec: need,
+        endSec: end,
+        shotType: scale === '特写' ? '近景' : '特写',
+        cameraMove: '切镜',
+        action: `${scene}，说完后再切到下一画面。`,
+        dialogue: '无台词，仅环境音',
+      },
+    ]
+  }
   if (end < 4) {
     return [
       {
@@ -288,7 +318,8 @@ function planPayload(fenced, userText) {
         stage: index === 0 ? '开场' : index === shotCount - 1 ? '收尾' : stages[Math.min(index, stages.length - 2)],
         durationSec,
         visual: index === 0 ? '雨夜巷口，纸灯笼在风里轻轻晃动。' : `第 ${index + 1} 镜围绕旧信与书店推进画面。`,
-        dialogueIntent: index === 0 ? '女主轻声说“今晚的风，好像把旧信又吹回来了。”' : '用一句精确台词推进情绪，或标注无台词。',
+        dialogue: index === 0 ? '女主轻声说“今晚的风，好像把旧信又吹回来了。”' : index === shotCount - 1 ? '无台词，仅环境音' : '女主轻声说“我们先把这一步走完。”',
+        dialogueIntent: index === 0 ? '女主轻声说“今晚的风，好像把旧信又吹回来了。”' : index === shotCount - 1 ? '无台词，仅环境音' : '女主轻声说“我们先把这一步走完。”',
       })),
     },
     null,

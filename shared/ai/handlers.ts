@@ -178,7 +178,18 @@ function asPlan(value: unknown): StoryboardPlan | undefined {
       stage: typeof shot?.stage === 'string' ? shot.stage : '铺垫',
       durationSec: typeof shot?.durationSec === 'number' ? shot.durationSec : 5,
       visual: typeof shot?.visual === 'string' ? shot.visual : '',
-      dialogueIntent: typeof shot?.dialogueIntent === 'string' ? shot.dialogueIntent : '无台词，仅环境音',
+      dialogue:
+        typeof shot?.dialogue === 'string' && shot.dialogue.trim()
+          ? shot.dialogue
+          : typeof shot?.dialogueIntent === 'string'
+            ? shot.dialogueIntent
+            : '无台词，仅环境音',
+      dialogueIntent:
+        typeof shot?.dialogueIntent === 'string' && shot.dialogueIntent.trim()
+          ? shot.dialogueIntent
+          : typeof shot?.dialogue === 'string' && shot.dialogue.trim()
+            ? shot.dialogue
+            : '无台词，仅环境音',
     })),
   }
 }

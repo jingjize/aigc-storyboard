@@ -1,6 +1,8 @@
 import type { CameraMove, CharacterRef, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
 import { characterCastLabels, normalizeCharacterCast } from '../../shared/ai/characterCast'
+import { planShotDialogue } from '../../shared/ai/dialoguePacing'
 import { enrichShotPrompts } from '../../shared/ai/promptCanon'
+import { deriveBeatsFromShot } from '../../shared/ai/shotBeats'
 import { applyTemplateKeywords } from './templates'
 
 const scales: ShotScale[] = ['远景', '中景', '特写', '全景', '近景', '远景']
@@ -90,8 +92,8 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
       : 4 + Math.floor(Math.random() * 3)
   const plannedDurations = form.plan?.shots.map((shot) => shot.durationSec)
   const durations =
-    plannedDurations && plannedDurations.length === count && plannedDurations.reduce((sum, item) => sum + item, 0) === form.targetDurationSec
-      ? plannedDurations
+    plannedDurations && plannedDurations.length === count
+      ? plannedDurations.map((item) => Math.max(1, Math.round(item) || 1))
       : distributeDurations(form.targetDurationSec, count)
   const templates = pickTemplates(form)
   const concept = form.concept?.trim()
@@ -108,76 +110,23 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
       : concept
         ? `${template.scene} 围绕「${concept}」展开。`
         : template.scene
-    const subtitle = planShot?.dialogueIntent
-      ? /无台词/.test(planShot.dialogueIntent)
-        ? '0-3s: 无台词，仅环境音'
-        : planShot.dialogueIntent
+    const plannedDialogue = planShot ? planShotDialogue(planShot) : ''
+    const subtitle = plannedDialogue
+      ? /无台词/.test(plannedDialogue) && !/[“"「『].+[”"」』]/.test(plannedDialogue)
+        ? '无台词，仅环境音'
+        : plannedDialogue
       : template.sub
     const durationSec = durations[i]
     const scale = recommended?.scale ?? scales[i % scales.length]
     const cameraMove = recommended?.cameraMove ?? moves[i % moves.length]
     const scene = sceneDescription.replace(/（.*?）/g, '').trim()
-    const beats =
-      durationSec <= 1
-        ? [
-            {
-              id: `${uid()}-b1`,
-              startSec: 0,
-              endSec: 1,
-              shotType: scale,
-              cameraMove,
-              action: `${scene}，一次交代清楚空间与人物动作。`,
-              dialogue: /无台词/.test(subtitle) ? '无台词，仅环境音' : subtitle,
-            },
-          ]
-        : durationSec >= 6
-        ? [
-            {
-              id: `${uid()}-b1`,
-              startSec: 0,
-              endSec: Math.max(1, Math.round(durationSec / 3)),
-              shotType: scale,
-              cameraMove,
-              action: `${scene}，先交代空间与人物位置。`,
-              dialogue: /无台词/.test(subtitle) ? '无台词，仅环境音' : undefined,
-            },
-            {
-              id: `${uid()}-b2`,
-              startSec: Math.max(1, Math.round(durationSec / 3)),
-              endSec: Math.max(2, Math.round((durationSec * 2) / 3)),
-              shotType: scale === '特写' ? '近景' : '特写',
-              cameraMove: cameraMove === '固定' ? '推镜' : '跟拍',
-              action: `${scene}，动作推进到表情或关键道具。`,
-              dialogue: /无台词/.test(subtitle) ? undefined : subtitle,
-            },
-            {
-              id: `${uid()}-b3`,
-              startSec: Math.max(2, Math.round((durationSec * 2) / 3)),
-              endSec: durationSec,
-              shotType: '中景',
-              cameraMove: '固定',
-              action: `${scene}，动作落到可剪辑的结束构图。`,
-            },
-          ]
-        : [
-            {
-              id: `${uid()}-b1`,
-              startSec: 0,
-              endSec: Math.max(1, Math.floor(durationSec / 2)),
-              shotType: scale,
-              cameraMove,
-              action: `${scene}，先交代空间与人物位置。`,
-              dialogue: /无台词/.test(subtitle) ? '无台词，仅环境音' : subtitle,
-            },
-            {
-              id: `${uid()}-b2`,
-              startSec: Math.max(1, Math.floor(durationSec / 2)),
-              endSec: durationSec,
-              shotType: scale === '特写' ? '近景' : '特写',
-              cameraMove: '固定',
-              action: `${scene}，动作落到可剪辑的结束构图。`,
-            },
-          ]
+    const beats = deriveBeatsFromShot({
+      scale,
+      cameraMove,
+      durationSec,
+      sceneDescription: scene,
+      subtitle,
+    })
     const enriched = enrichShotPrompts(
       {
         id: uid(),

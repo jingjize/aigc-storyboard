@@ -1,9 +1,12 @@
 import type { Shot, ShotBeat } from '../../src/types/storyboard'
 import { sanitizeShotAudio } from './audioCanon'
+import { countSpokenChars } from './dialoguePacing'
 import {
   applyComposedVideoPrompts,
   composeVideoPromptFromBeats,
   deriveBeatsFromShot,
+  ensureAntiRushLine,
+  ensureDialoguePacingBeats,
   hasBeatPromptFormat,
   hasBoilerplateVideoPrompt,
   rescaleBeats,
@@ -262,10 +265,11 @@ export function resolvePromptPair(shot: TimedPromptShot): {
 }
 
 function fillBeatDialogue(beats: ShotBeat[], subtitle: string): ShotBeat[] {
-  if (beats.some((beat) => beat.dialogue?.trim())) return beats
+  if (beats.some((beat) => beat.dialogue?.trim() && !/无台词|仅环境音/.test(beat.dialogue))) return beats
   if (!subtitle.trim()) return beats
-  const index = Math.min(1, beats.length - 1)
-  return beats.map((beat, beatIndex) => (beatIndex === index ? { ...beat, dialogue: subtitle } : beat))
+  return beats.map((beat, beatIndex) =>
+    beatIndex === 0 ? { ...beat, dialogue: subtitle } : { ...beat, dialogue: beat.dialogue?.trim() || '无台词，仅环境音' },
+  )
 }
 
 export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: PromptReferenceContext = {}): T {
@@ -281,6 +285,14 @@ export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: P
     beats: shot.beats,
   })
   beats = fillBeatDialogue(rescaleBeats(beats, durationSec), subtitle)
+  beats = ensureDialoguePacingBeats({
+    scale: (shot.scale as Shot['scale']) || '中景',
+    cameraMove: (shot.cameraMove as Shot['cameraMove']) || '固定',
+    durationSec,
+    sceneDescription: shot.sceneDescription || '',
+    subtitle,
+    beats,
+  })
   const synced = syncShotFromBeats({
     ...(shot as unknown as Shot),
     durationSec,
@@ -304,6 +316,7 @@ export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: P
   const recomposeZh = shouldRecomposeVideoPrompt(pair.videoPrompt, durationSec, audio) || sceneMismatchZh
   const recomposeEn = shouldRecomposeVideoPrompt(pair.videoPromptEn || '', durationSec, audio) || sceneMismatchEn
   const composed = applyComposedVideoPrompts(syncedWithAudio, context)
+  const hasSpoken = countSpokenChars(subtitle) > 0 || composed.beats.some((beat) => countSpokenChars(beat.dialogue || '') > 0)
   return {
     ...shot,
     ...syncedWithAudio,
@@ -313,9 +326,9 @@ export function enrichShotPrompts<T extends TimedPromptShot>(shot: T, context: P
     scale: composed.scale,
     cameraMove: composed.cameraMove,
     imagePrompt: enrichImagePrompt(pair.imagePrompt, context, 'zh'),
-    videoPrompt: recomposeZh ? composed.videoPrompt : pair.videoPrompt,
+    videoPrompt: ensureAntiRushLine(recomposeZh ? composed.videoPrompt : pair.videoPrompt, 'zh', hasSpoken),
     imagePromptEn: enrichImagePrompt(pair.imagePromptEn, context, 'en'),
-    videoPromptEn: recomposeEn ? composed.videoPromptEn : pair.videoPromptEn,
+    videoPromptEn: ensureAntiRushLine(recomposeEn ? composed.videoPromptEn || '' : pair.videoPromptEn, 'en', hasSpoken),
   }
 }
 

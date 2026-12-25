@@ -1,5 +1,6 @@
 import type { CameraMove, Shot, ShotBeat, ShotScale } from '../../src/types/storyboard'
 import { audioHasExplicitBgm, formatVideoPromptAudioLine, promptHasDefaultNoBgmLine } from './audioCanon'
+import { analyzeDialoguePacing, ANTI_RUSH_EN, ANTI_RUSH_ZH, countSpokenChars } from './dialoguePacing'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 
 export type BeatPromptLanguage = 'zh' | 'en'
@@ -87,13 +88,38 @@ function cleanScene(text: string): string {
   return text.replace(/（示例数据）/g, '').replace(/（本地模拟生成 · 示例）/g, '').trim()
 }
 
+function hasSpokenDialogue(text: string | undefined): boolean {
+  return countSpokenChars(text || '') > 0
+}
+
 function dialogueForBeat(subtitle: string, index: number, total: number): string {
   const value = subtitle.trim()
   if (!value) return ''
-  if (/无台词|仅环境音/.test(value)) return index === 0 ? '无台词，仅环境音' : ''
-  if (total === 1) return value
-  if (index === Math.min(1, total - 1)) return value
-  return ''
+  if (/无台词|仅环境音/.test(value) && !hasSpokenDialogue(value)) return index === 0 ? '无台词，仅环境音' : '无台词，仅环境音'
+  if (index === 0) return value
+  return total > 1 ? '无台词，仅环境音' : ''
+}
+
+function splitDialogueAwareRanges(durationSec: number, dialogue: string): Array<{ startSec: number; endSec: number }> {
+  const duration = Math.max(1, Math.round(durationSec) || 1)
+  const pacing = analyzeDialoguePacing(dialogue, duration)
+  if (!pacing.spokenChars) return splitRanges(duration, beatCountForDuration(duration))
+  const speakNeed = pacing.recommendedDurationSec ?? 1
+  if (duration <= speakNeed || duration < 4) return [{ startSec: 0, endSec: duration }]
+  const speakEnd = Math.min(duration - 1, Math.max(speakNeed, 1))
+  const rest = duration - speakEnd
+  if (rest >= 4) {
+    const mid = speakEnd + Math.max(1, Math.floor(rest / 2))
+    return [
+      { startSec: 0, endSec: speakEnd },
+      { startSec: speakEnd, endSec: mid },
+      { startSec: mid, endSec: duration },
+    ]
+  }
+  return [
+    { startSec: 0, endSec: speakEnd },
+    { startSec: speakEnd, endSec: duration },
+  ]
 }
 
 export function normalizeBeats(value: unknown, durationSec: number): ShotBeat[] {
@@ -127,8 +153,7 @@ export function deriveBeatsFromShot(
   const existing = normalizeBeats(shot.beats, shot.durationSec)
   if (existing.length) return existing
   const duration = Math.max(1, Math.round(shot.durationSec) || 1)
-  const count = beatCountForDuration(duration)
-  const ranges = splitRanges(duration, count)
+  const ranges = splitDialogueAwareRanges(duration, shot.subtitle)
   const scene = cleanScene(shot.sceneDescription) || '主体完成当前镜头里的具体动作'
   const actions = [
     `${scene}。先看清空间位置和人物朝向。`,
@@ -145,6 +170,35 @@ export function deriveBeatsFromShot(
     action: actions[Math.min(index, actions.length - 1)],
     dialogue: dialogueForBeat(shot.subtitle, index, ranges.length) || undefined,
   }))
+}
+
+export function ensureDialoguePacingBeats(
+  shot: Pick<Shot, 'scale' | 'cameraMove' | 'durationSec' | 'sceneDescription' | 'subtitle' | 'beats'>,
+): ShotBeat[] {
+  const beats = deriveBeatsFromShot(shot)
+  const tight = beats.some((beat) => analyzeDialoguePacing(beat.dialogue || '', beat.endSec - beat.startSec).isTight)
+  if (!tight) return beats
+  return deriveBeatsFromShot({ ...shot, beats: undefined })
+}
+
+export function extendBeatToRecommendedDuration(beats: ShotBeat[], beatId: string): { beats: ShotBeat[]; durationSec: number } {
+  const index = beats.findIndex((beat) => beat.id === beatId)
+  if (index < 0) {
+    return { beats, durationSec: beats[beats.length - 1]?.endSec || 1 }
+  }
+  const current = beats[index]
+  const pacing = analyzeDialoguePacing(current.dialogue || '', current.endSec - current.startSec)
+  if (!pacing.recommendedDurationSec || !pacing.isTight) {
+    return { beats, durationSec: beats[beats.length - 1]?.endSec || current.endSec }
+  }
+  const nextDuration = pacing.recommendedDurationSec
+  const delta = nextDuration - (current.endSec - current.startSec)
+  const nextBeats = beats.map((beat, beatIndex) => {
+    if (beatIndex < index) return beat
+    if (beatIndex === index) return { ...beat, endSec: beat.startSec + nextDuration }
+    return { ...beat, startSec: beat.startSec + delta, endSec: beat.endSec + delta }
+  })
+  return { beats: nextBeats, durationSec: nextBeats[nextBeats.length - 1]?.endSec || nextDuration }
 }
 
 export function rescaleBeats(beats: ShotBeat[], durationSec: number): ShotBeat[] {
@@ -226,7 +280,7 @@ function englishMove(value: string): string {
 function formatDialogue(dialogue: string | undefined, language: BeatPromptLanguage): string {
   const value = (dialogue || '').trim()
   if (!value) return ''
-  if (/无台词|仅环境音|no dialogue|ambient sound only/i.test(value)) {
+  if (/无台词|仅环境音|no dialogue|ambient sound only/i.test(value) && !hasSpokenDialogue(value)) {
     return language === 'en' ? ' (no dialogue, ambient sound only)' : '（台词：无台词，仅环境音）'
   }
   const quoted = extractQuotedLine(value)
@@ -234,6 +288,16 @@ function formatDialogue(dialogue: string | undefined, language: BeatPromptLangua
     return quoted ? ` (dialogue: ${value})` : ` (dialogue: ${value})`
   }
   return `（台词：${value}）`
+}
+
+function formatAntiRush(dialogue: string | undefined, language: BeatPromptLanguage, shotHasDialogue: boolean): string {
+  if (hasSpokenDialogue(dialogue)) {
+    return language === 'en' ? `. ${ANTI_RUSH_EN}` : `。${ANTI_RUSH_ZH}`
+  }
+  if (shotHasDialogue) {
+    return language === 'en' ? ' (no dialogue)' : '（无台词）'
+  }
+  return ''
 }
 
 export function buildBeatReferenceLine(context: BeatPromptContext = {}, language: BeatPromptLanguage = 'zh'): string {
@@ -269,14 +333,17 @@ export function composeVideoPromptFromBeats(
   language: BeatPromptLanguage = 'zh',
 ): string {
   const beats = deriveBeatsFromShot(shot)
+  const shotHasDialogue = beats.some((beat) => hasSpokenDialogue(beat.dialogue)) || hasSpokenDialogue(shot.subtitle)
   const lines = [buildBeatReferenceLine(context, language)]
   for (const beat of beats) {
     if (language === 'en') {
       lines.push(
-        `${beat.startSec}-${beat.endSec}s｜${englishScale(beat.shotType)}｜${englishMove(beat.cameraMove)}: ${beat.action}${formatDialogue(beat.dialogue, 'en')}`,
+        `${beat.startSec}-${beat.endSec}s｜${englishScale(beat.shotType)}｜${englishMove(beat.cameraMove)}: ${beat.action}${formatDialogue(beat.dialogue, 'en')}${formatAntiRush(beat.dialogue, 'en', shotHasDialogue)}`,
       )
     } else {
-      lines.push(`${beat.startSec}-${beat.endSec}s｜${beat.shotType}｜${beat.cameraMove}：${beat.action}${formatDialogue(beat.dialogue, 'zh')}`)
+      lines.push(
+        `${beat.startSec}-${beat.endSec}s｜${beat.shotType}｜${beat.cameraMove}：${beat.action}${formatDialogue(beat.dialogue, 'zh')}${formatAntiRush(beat.dialogue, 'zh', shotHasDialogue)}`,
+      )
     }
   }
   lines.push(formatVideoPromptAudioLine(shot.audio, language))
@@ -325,6 +392,14 @@ export function promptsMatchBeats(
     shot.videoPrompt.trim() === composeVideoPromptFromBeats(shot, context, 'zh') &&
     (shot.videoPromptEn || '').trim() === composeVideoPromptFromBeats(shot, context, 'en')
   )
+}
+
+export function ensureAntiRushLine(text: string, language: BeatPromptLanguage, hasSpoken: boolean): string {
+  if (!hasSpoken) return text
+  const marker = language === 'en' ? ANTI_RUSH_EN : ANTI_RUSH_ZH
+  if (text.includes(marker)) return text
+  const trimmed = text.trim()
+  return trimmed ? `${trimmed}\n${marker}` : marker
 }
 
 export function shouldRecomposeVideoPrompt(text: string, durationSec: number, audio?: string): boolean {
