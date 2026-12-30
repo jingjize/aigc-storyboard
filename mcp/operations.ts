@@ -1,9 +1,11 @@
 import { MOCK_IDEAS } from '../src/data/mockIdeas'
+import { enrichShotPrompts } from '../shared/ai/promptCanon'
+import { referenceSlotsFromIdea } from '../shared/ai/referenceImageIndex'
 import { createBlankShot, createIdeaFromForm, reorderShots } from '../src/lib/generateStoryboard'
 import { toExportJson, toMarkdown } from '../src/lib/exportMarkdown'
 import { applyTemplateKeywords, applyTemplateToIdea, findTemplate, listTemplates } from '../src/lib/templates'
 import { touchIdea } from '../src/lib/storeNormalize'
-import type { CameraMove, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../src/types/storyboard'
+import type { CameraMove, CharacterRef, Idea, IdeaTag, NewIdeaForm, SceneRef, Shot, ShotScale, StyleRef, StyleTemplate } from '../src/types/storyboard'
 import { readSharedStore, updateSharedStore } from '../shared/sharedStore'
 
 const SCALES: ShotScale[] = ['特写', '近景', '中景', '全景', '远景', '大远景']
@@ -12,6 +14,35 @@ const TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
 
 function uid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+}
+
+function reenrichIdeaShots(idea: Idea): Idea {
+  const shots = [...idea.shots].sort((a, b) => a.order - b.order)
+  const template = findTemplate(idea.templateId, readSharedStore().customTemplates)
+  return {
+    ...idea,
+    shots: shots.map((shot, index) => {
+      const enriched = enrichShotPrompts(shot, {
+        visualStyle: idea.visualStyle,
+        characterLabels: idea.characterRefs?.map((item) => item.name || item.label),
+        styleLabel: idea.styleRef?.label,
+        sceneLabel: idea.sceneRef?.imageUrl ? idea.sceneRef.label?.trim() || '场景' : undefined,
+        ...referenceSlotsFromIdea(idea, shot, shots[index - 1]),
+      })
+      if (!template) return enriched
+      return {
+        ...enriched,
+        imagePrompt: applyTemplateKeywords(enriched.imagePrompt, template.imagePromptKeywords, idea.appliedTemplateKeywords?.image),
+        videoPrompt: applyTemplateKeywords(enriched.videoPrompt, template.videoPromptKeywords, idea.appliedTemplateKeywords?.video),
+        imagePromptEn: enriched.imagePromptEn
+          ? applyTemplateKeywords(enriched.imagePromptEn, template.imagePromptKeywords, idea.appliedTemplateKeywords?.image)
+          : enriched.imagePromptEn,
+        videoPromptEn: enriched.videoPromptEn
+          ? applyTemplateKeywords(enriched.videoPromptEn, template.videoPromptKeywords, idea.appliedTemplateKeywords?.video)
+          : enriched.videoPromptEn,
+      }
+    }),
+  }
 }
 
 function requireIdea(ideaId: string): Idea {
@@ -45,10 +76,15 @@ function publicShot(shot: Shot) {
     sceneDescription: shot.sceneDescription,
     imagePrompt: shot.imagePrompt,
     videoPrompt: shot.videoPrompt,
+    imagePromptEn: shot.imagePromptEn ?? '',
+    videoPromptEn: shot.videoPromptEn ?? '',
     subtitle: shot.subtitle,
+    audio: shot.audio ?? '',
+    beats: shot.beats ?? [],
     hasPreviewImage: Boolean(shot.imageUrl),
     imageSource: shot.imageSource ?? null,
     imageLabel: shot.imageLabel ?? null,
+    usePrevShotRef: Boolean(shot.usePrevShotRef),
   }
 }
 
@@ -57,6 +93,11 @@ function publicIdea(idea: Idea) {
     ...summarizeIdea(idea),
     createdAt: idea.createdAt,
     appliedTemplateKeywords: idea.appliedTemplateKeywords ?? null,
+    characterRefs: idea.characterRefs ?? [],
+    characterRefImage: idea.characterRefImage ?? idea.characterRefs?.[0]?.imageUrl ?? null,
+    sceneRef: idea.sceneRef ?? null,
+    styleRef: idea.styleRef ?? null,
+    attachReferenceImages: idea.attachReferenceImages ?? null,
     shots: reorderShots(idea.shots).map(publicShot),
   }
 }
@@ -71,18 +112,25 @@ function normalizeIncomingShot(input: Partial<Shot>, order: number, template?: S
     imagePrompt = applyTemplateKeywords(imagePrompt, template.imagePromptKeywords)
     videoPrompt = applyTemplateKeywords(videoPrompt, template.videoPromptKeywords)
   }
-  return {
+  return enrichShotPrompts({
     id: typeof input.id === 'string' && input.id ? input.id : uid(),
     order,
     scale,
     cameraMove,
-    durationSec: typeof input.durationSec === 'number' && input.durationSec > 0 ? input.durationSec : blank.durationSec,
+    durationSec:
+      typeof input.durationSec === 'number' && input.durationSec > 0
+        ? Math.max(1, Math.round(input.durationSec))
+        : blank.durationSec,
     sceneDescription:
       typeof input.sceneDescription === 'string' && input.sceneDescription ? input.sceneDescription : blank.sceneDescription,
     imagePrompt,
     videoPrompt,
-    subtitle: typeof input.subtitle === 'string' ? input.subtitle : '',
-  }
+    imagePromptEn: typeof input.imagePromptEn === 'string' ? input.imagePromptEn : blank.imagePromptEn,
+    videoPromptEn: typeof input.videoPromptEn === 'string' ? input.videoPromptEn : blank.videoPromptEn,
+    subtitle: typeof input.subtitle === 'string' ? input.subtitle : blank.subtitle,
+    audio: typeof input.audio === 'string' ? input.audio : '',
+    beats: Array.isArray(input.beats) ? input.beats : blank.beats,
+  })
 }
 
 export function listIdeas(options: { tag?: string; query?: string } = {}) {
@@ -104,13 +152,66 @@ export function getIdea(ideaId: string) {
   return { idea: publicIdea(requireIdea(ideaId)) }
 }
 
+function normalizeCharacterRefs(value: unknown): CharacterRef[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const refs: CharacterRef[] = []
+  value.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return
+    const raw = item as Partial<CharacterRef>
+    const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+    if (!imageUrl) return
+    const name =
+      (typeof raw.name === 'string' && raw.name.trim()) ||
+      (typeof raw.label === 'string' && raw.label.trim()) ||
+      `角色 ${index + 1}`
+    refs.push({
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `char-${index + 1}`,
+      label: name,
+      name,
+      imageUrl,
+      note: typeof raw.note === 'string' && raw.note.trim() ? raw.note.trim() : undefined,
+    })
+  })
+  const sliced = refs.slice(0, 8)
+  return sliced.length ? sliced : undefined
+}
+
+function normalizeSceneRef(value: unknown): SceneRef | null | undefined {
+  if (value == null) return value === null ? null : undefined
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Partial<SceneRef>
+  const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+  if (!imageUrl) return undefined
+  return {
+    imageUrl,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined,
+  }
+}
+
+function normalizeStyleRef(value: unknown): StyleRef | null | undefined {
+  if (value == null) return value === null ? null : undefined
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Partial<StyleRef>
+  const imageUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : ''
+  if (!imageUrl) return undefined
+  return {
+    imageUrl,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined,
+  }
+}
+
 export function createIdea(input: {
   title: string
   tags?: IdeaTag[]
   visualStyle?: string
   targetDurationSec?: number
+  shotCount?: number
   templateId?: string
   shots?: Array<Partial<Shot>>
+  characterRefs?: CharacterRef[]
+  sceneRef?: SceneRef | null
+  styleRef?: StyleRef | null
+  attachReferenceImages?: boolean
 }) {
   const store = readSharedStore()
   const template = findTemplate(input.templateId, store.customTemplates)
@@ -122,7 +223,11 @@ export function createIdea(input: {
     title: input.title,
     tags: tags.length ? tags : ['短视频'],
     visualStyle: input.visualStyle?.trim() || template?.visualStyle || '电影感写实',
-    targetDurationSec: input.targetDurationSec ?? template?.defaultDurationSec ?? 30,
+    targetDurationSec: Math.max(1, Math.round(input.targetDurationSec ?? template?.defaultDurationSec ?? 30)),
+    shotCount:
+      typeof input.shotCount === 'number' && Number.isFinite(input.shotCount)
+        ? Math.max(1, Math.min(12, Math.round(input.shotCount)))
+        : undefined,
     templateId: template?.id,
   }
 
@@ -133,13 +238,51 @@ export function createIdea(input: {
       shots: input.shots.map((shot, index) => normalizeIncomingShot(shot, index, template)),
     }
   }
-  idea = touchIdea(idea)
+  idea = touchIdea({
+    ...idea,
+    characterRefs: normalizeCharacterRefs(input.characterRefs) ?? idea.characterRefs,
+    characterRefImage:
+      (normalizeCharacterRefs(input.characterRefs) ?? idea.characterRefs)?.[0]?.imageUrl ?? idea.characterRefImage,
+    sceneRef: input.sceneRef === undefined ? idea.sceneRef : normalizeSceneRef(input.sceneRef) ?? null,
+    styleRef: input.styleRef === undefined ? idea.styleRef : normalizeStyleRef(input.styleRef) ?? null,
+    attachReferenceImages:
+      typeof input.attachReferenceImages === 'boolean' ? input.attachReferenceImages : idea.attachReferenceImages,
+  })
+  idea = reenrichIdeaShots(idea)
 
   updateSharedStore((current) => ({
     ...current,
     ideas: [idea, ...current.ideas],
   }))
   return { idea: publicIdea(idea) }
+}
+
+export function updateIdea(input: {
+  ideaId: string
+  characterRefs?: CharacterRef[]
+  sceneRef?: SceneRef | null
+  styleRef?: StyleRef | null
+  attachReferenceImages?: boolean
+}) {
+  const idea = requireIdea(input.ideaId)
+  const nextIdea = touchIdea({
+    ...idea,
+    characterRefs: input.characterRefs === undefined ? idea.characterRefs : normalizeCharacterRefs(input.characterRefs),
+    characterRefImage:
+      input.characterRefs === undefined
+        ? idea.characterRefImage ?? idea.characterRefs?.[0]?.imageUrl
+        : normalizeCharacterRefs(input.characterRefs)?.[0]?.imageUrl,
+    sceneRef: input.sceneRef === undefined ? idea.sceneRef : normalizeSceneRef(input.sceneRef) ?? null,
+    styleRef: input.styleRef === undefined ? idea.styleRef : normalizeStyleRef(input.styleRef) ?? null,
+    attachReferenceImages:
+      typeof input.attachReferenceImages === 'boolean' ? input.attachReferenceImages : idea.attachReferenceImages,
+  })
+  const enrichedIdea = reenrichIdeaShots(nextIdea)
+  updateSharedStore((store) => ({
+    ...store,
+    ideas: store.ideas.map((item) => (item.id === idea.id ? enrichedIdea : item)),
+  }))
+  return { idea: publicIdea(enrichedIdea) }
 }
 
 export function updateShot(input: {
@@ -152,7 +295,10 @@ export function updateShot(input: {
   sceneDescription?: string
   imagePrompt?: string
   videoPrompt?: string
+  imagePromptEn?: string
+  videoPromptEn?: string
   subtitle?: string
+  usePrevShotRef?: boolean
 }) {
   const idea = requireIdea(input.ideaId)
   const shots = reorderShots(idea.shots)
@@ -169,22 +315,46 @@ export function updateShot(input: {
     ...current,
     scale: input.scale ?? current.scale,
     cameraMove: input.cameraMove ?? current.cameraMove,
-    durationSec: input.durationSec ?? current.durationSec,
+    durationSec:
+      typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)
+        ? Math.max(1, Math.round(input.durationSec))
+        : current.durationSec,
     sceneDescription: input.sceneDescription ?? current.sceneDescription,
     imagePrompt: input.imagePrompt ?? current.imagePrompt,
     videoPrompt: input.videoPrompt ?? current.videoPrompt,
+    imagePromptEn: input.imagePromptEn ?? current.imagePromptEn,
+    videoPromptEn: input.videoPromptEn ?? current.videoPromptEn,
     subtitle: input.subtitle ?? current.subtitle,
+    usePrevShotRef: typeof input.usePrevShotRef === 'boolean' ? input.usePrevShotRef : current.usePrevShotRef,
+    beats:
+      input.scale || input.cameraMove || input.durationSec || input.sceneDescription || input.subtitle
+        ? undefined
+        : current.beats,
+  }
+  const enriched = enrichShotPrompts(nextShot)
+  const persisted: Shot = {
+    ...enriched,
+    scale: input.scale ?? enriched.scale,
+    cameraMove: input.cameraMove ?? enriched.cameraMove,
+    durationSec:
+      typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)
+        ? Math.max(1, Math.round(input.durationSec))
+        : enriched.durationSec,
+    sceneDescription: input.sceneDescription ?? enriched.sceneDescription,
+    subtitle: input.subtitle ?? enriched.subtitle,
+    videoPrompt: input.videoPrompt ?? enriched.videoPrompt,
+    videoPromptEn: input.videoPromptEn ?? enriched.videoPromptEn,
   }
 
   const nextIdea = touchIdea({
     ...idea,
-    shots: shots.map((shot, shotIndex) => (shotIndex === index ? nextShot : shot)),
+    shots: shots.map((shot, shotIndex) => (shotIndex === index ? persisted : shot)),
   })
   updateSharedStore((store) => ({
     ...store,
     ideas: store.ideas.map((item) => (item.id === idea.id ? nextIdea : item)),
   }))
-  return { idea: publicIdea(nextIdea), shot: publicShot(nextShot) }
+  return { idea: publicIdea(nextIdea), shot: publicShot(persisted) }
 }
 
 export function addShot(input: {
@@ -196,6 +366,8 @@ export function addShot(input: {
   sceneDescription?: string
   imagePrompt?: string
   videoPrompt?: string
+  imagePromptEn?: string
+  videoPromptEn?: string
   subtitle?: string
 }) {
   const store = readSharedStore()

@@ -28,11 +28,18 @@ export function toMarkdown(idea: Idea): string {
       `| 景别 | ${shot.scale} |`,
       `| 运镜 | ${shot.cameraMove} |`,
       `| 时长 | ${shot.durationSec}s |`,
+      `| 时间段节拍 | ${(shot.beats ?? [])
+        .map((beat) => `${beat.startSec}-${beat.endSec}s ${beat.shotType}/${beat.cameraMove}：${beat.action}`)
+        .join('；')
+        .replace(/\|/g, '\\|') || '—'} |`,
       `| 画面预览 | ${previewStatusLabel(shot)} |`,
       `| 画面描述 | ${shot.sceneDescription.replace(/\|/g, '\\|')} |`,
       `| 生图 Prompt | \`${shot.imagePrompt}\` |`,
       `| 生视频 Prompt | \`${shot.videoPrompt}\` |`,
+      `| 生图 Prompt EN | \`${shot.imagePromptEn || '—'}\` |`,
+      `| 生视频 Prompt EN | \`${shot.videoPromptEn || '—'}\` |`,
       `| 字幕 | ${shot.subtitle.replace(/\|/g, '\\|')} |`,
+      `| 音效（默认无 BGM） | ${(shot.audio || '—').replace(/\|/g, '\\|')} |`,
       '',
     )
   })
@@ -51,6 +58,11 @@ export function toExportJson(idea: Idea) {
     isExample: idea.isExample ?? false,
     templateId: idea.templateId ?? null,
     templateName: idea.templateName ?? null,
+    characterRefs: idea.characterRefs ?? [],
+    characterRefImage: idea.characterRefImage ?? idea.characterRefs?.[0]?.imageUrl ?? null,
+    sceneRef: idea.sceneRef ?? null,
+    styleRef: idea.styleRef ?? null,
+    attachReferenceImages: idea.attachReferenceImages ?? null,
     shots: reorderShots(idea.shots).map((shot) => ({
       id: shot.id,
       order: shot.order,
@@ -60,10 +72,15 @@ export function toExportJson(idea: Idea) {
       sceneDescription: shot.sceneDescription,
       imagePrompt: shot.imagePrompt,
       videoPrompt: shot.videoPrompt,
+      imagePromptEn: shot.imagePromptEn ?? '',
+      videoPromptEn: shot.videoPromptEn ?? '',
       subtitle: shot.subtitle,
+      audio: shot.audio ?? '',
+      beats: shot.beats ?? [],
       hasPreviewImage: Boolean(shot.imageUrl),
       imageSource: shot.imageSource ?? null,
       imageLabel: shot.imageLabel ?? previewStatusLabel(shot),
+      usePrevShotRef: Boolean(shot.usePrevShotRef),
     })),
   }
 }

@@ -1,5 +1,6 @@
 import { MOCK_IDEAS, SELECTED_KEY, STORAGE_KEY } from '../data/mockIdeas'
 import type { Idea, StyleTemplate } from '../types/storyboard'
+import { isBuiltinTemplateId } from './templates'
 import {
   createInitialStore,
   mergeStores,
@@ -54,16 +55,17 @@ async function fetchRemoteStore(): Promise<StoryboardStore | null> {
   }
 }
 
-async function putRemoteStore(store: StoryboardStore): Promise<boolean> {
+async function putRemoteStore(store: StoryboardStore): Promise<StoryboardStore | null> {
   try {
     const response = await fetch('/api/store', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(store),
     })
-    return response.ok
+    if (!response.ok) return null
+    return normalizeStore(await response.json())
   } catch {
-    return false
+    return null
   }
 }
 
@@ -83,13 +85,13 @@ export async function syncSharedStore(): Promise<SyncResult> {
   }
 
   const merged = mergeStores(readLocalStore(), remote)
-  writeLocalStore(merged)
-  await putRemoteStore(merged)
+  const saved = (await putRemoteStore(merged)) ?? merged
+  writeLocalStore(saved)
   return {
     mode: 'file',
-    ideas: merged.ideas,
-    customTemplates: merged.customTemplates,
-    updatedAt: merged.updatedAt,
+    ideas: saved.ideas,
+    customTemplates: saved.customTemplates,
+    updatedAt: saved.updatedAt,
   }
 }
 
@@ -97,8 +99,8 @@ async function pushLocalStore(): Promise<void> {
   const remote = await fetchRemoteStore()
   if (!remote) return
   const merged = mergeStores(readLocalStore(), remote)
-  writeLocalStore(merged)
-  await putRemoteStore(merged)
+  const saved = (await putRemoteStore(merged)) ?? merged
+  writeLocalStore(saved)
 }
 
 export function loadCustomTemplates(): StyleTemplate[] {
@@ -107,7 +109,9 @@ export function loadCustomTemplates(): StyleTemplate[] {
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
-    return parsed.map(normalizeTemplate).filter((item): item is StyleTemplate => Boolean(item))
+    return parsed
+      .map(normalizeTemplate)
+      .filter((item): item is StyleTemplate => item !== null && !isBuiltinTemplateId(item.id))
   } catch {
     return []
   }
@@ -141,15 +145,15 @@ export function loadIdeas(): Idea[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) {
-      return structuredClone(MOCK_IDEAS)
+      return normalizeIdeas(structuredClone(MOCK_IDEAS))
     }
     const parsed = JSON.parse(raw) as Idea[]
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      return structuredClone(MOCK_IDEAS)
+      return normalizeIdeas(structuredClone(MOCK_IDEAS))
     }
     return normalizeIdeas(parsed)
   } catch {
-    return structuredClone(MOCK_IDEAS)
+    return normalizeIdeas(structuredClone(MOCK_IDEAS))
   }
 }
 

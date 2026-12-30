@@ -1,20 +1,43 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { composeExportPrompt, type PromptLanguage } from '../../shared/ai/promptCanon'
 import type { Shot, TemplatePreviewTint } from '../types/storyboard'
+import { fetchAiConfig, generateShotImage, uploadShotAsset, type GenerateImageReference } from '../lib/aiClient'
 import { compressImageBlob, generateMockFrame } from '../lib/imagePreview'
 import { clearShotPreview, previewStatusLabel } from '../lib/preview'
+import { mergeGenerateReferences } from '../lib/referenceImages'
 import { CompositionPlaceholder } from './CompositionPlaceholder'
 
 interface ShotPreviewProps {
   shot: Shot
   index: number
+  ideaId: string
   ideaTitle: string
   visualStyle: string
   tags: string[]
   previewTint?: TemplatePreviewTint
   onChange: (shot: Shot) => void
+  onOpenLightbox: () => void
+  attachReferenceImages: boolean
+  referenceImages: GenerateImageReference[]
+  promptLang: PromptLanguage
+  prevShot?: Shot | null
 }
 
-export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, previewTint, onChange }: ShotPreviewProps) {
+export function ShotPreview({
+  shot,
+  index,
+  ideaId,
+  ideaTitle,
+  visualStyle,
+  tags,
+  previewTint,
+  onChange,
+  onOpenLightbox,
+  attachReferenceImages,
+  referenceImages,
+  promptLang,
+  prevShot,
+}: ShotPreviewProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const shotRef = useRef(shot)
   const onChangeRef = useRef(onChange)
@@ -22,7 +45,6 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
   const [focused, setFocused] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [hint, setHint] = useState<string | null>(null)
-  const [lightbox, setLightbox] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -36,30 +58,26 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
     return () => window.clearTimeout(timer)
   }, [hint])
 
-  useEffect(() => {
-    if (!lightbox) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setLightbox(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [lightbox])
-
-  const applyImage = async (blob: Blob, source: 'upload' | 'paste') => {
-    try {
-      setError(null)
-      const imageUrl = await compressImageBlob(blob)
-      onChangeRef.current({
-        ...shotRef.current,
-        imageUrl,
-        imageSource: source,
-        imageLabel: source === 'upload' ? '已上传参考图' : '已粘贴参考图',
-      })
-      setHint(source === 'upload' ? '参考图已压缩并写入该镜头' : '已粘贴剪贴板图片')
-    } catch {
-      setError('图片处理失败，请换一张本地图片再试。')
-    }
-  }
+  const applyImage = useCallback(
+    async (blob: Blob, source: 'upload' | 'paste') => {
+      try {
+        setError(null)
+        const compressed = await compressImageBlob(blob)
+        const persisted = await uploadShotAsset({ ideaId, shotId: shotRef.current.id, dataUrl: compressed })
+        const imageUrl = persisted ?? compressed
+        onChangeRef.current({
+          ...shotRef.current,
+          imageUrl,
+          imageSource: source,
+          imageLabel: source === 'upload' ? '已上传参考图' : '已粘贴参考图',
+        })
+        setHint(source === 'upload' ? '参考图已压缩并写入该镜头' : '已粘贴剪贴板图片')
+      } catch {
+        setError('图片处理失败，请换一张本地图片再试。')
+      }
+    },
+    [ideaId],
+  )
 
   useEffect(() => {
     if (!hovered && !focused) return
@@ -72,7 +90,7 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [hovered, focused])
+  }, [hovered, focused, applyImage])
 
   const handleFiles = async (files: FileList | null, source: 'upload' | 'paste') => {
     const file = files?.[0]
@@ -88,33 +106,86 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
     await handleFiles(event.dataTransfer.files, 'upload')
   }
 
-  const generateFrame = () => {
+  const applyMockFrame = () => {
+    const imageUrl = generateMockFrame({
+      title: ideaTitle,
+      scale: shotRef.current.scale,
+      cameraMove: shotRef.current.cameraMove,
+      visualStyle,
+      tags,
+      shotIndex: index,
+      previewTint,
+    })
+    onChangeRef.current({
+      ...shotRef.current,
+      imageUrl,
+      imageSource: 'mock-gen',
+      imageLabel: '本地模拟示意 · 未接生图 API',
+    })
+    setHint('已生成本地示意帧。')
+  }
+
+  const generateFrame = async (mode: 'auto' | 'mock' = 'auto') => {
     setGenerating(true)
     setError(null)
-    window.setTimeout(() => {
-      try {
-        const imageUrl = generateMockFrame({
-          title: ideaTitle,
-          scale: shot.scale,
-          cameraMove: shot.cameraMove,
-          visualStyle,
-          tags,
-          shotIndex: index,
-          previewTint,
-        })
-        onChange({
-          ...shot,
-          imageUrl,
-          imageSource: 'mock-gen',
-          imageLabel: '本地模拟示意 · 未接生图 API',
-        })
-        setHint('已生成本地示意帧。后续接入真实生图 key 后，可替换为真实出图。')
-      } catch {
-        setError('模拟分镜图生成失败。')
-      } finally {
-        setGenerating(false)
+    try {
+      if (mode === 'mock') {
+        applyMockFrame()
+        return
       }
-    }, 800)
+
+      const config = await fetchAiConfig()
+      if (!config?.image.configured) {
+        applyMockFrame()
+        setHint('未配置生图 Key，已使用本地模拟示意。')
+        return
+      }
+
+      const sceneRef = referenceImages.find((item) => item.kind === 'scene')
+      const generateRefs = mergeGenerateReferences(
+        attachReferenceImages ? referenceImages : [],
+        prevShot,
+        Boolean(shotRef.current.usePrevShotRef),
+      )
+      let prompt = composeExportPrompt(
+        'image',
+        shotRef.current,
+        {
+          visualStyle,
+          characterLabels: referenceImages
+            .filter((item) => item.kind === 'character')
+            .map((item) => item.label || '')
+            .filter(Boolean),
+          styleLabel: referenceImages.find((item) => item.kind === 'style')?.label,
+          sceneLabel: sceneRef ? sceneRef.label || '场景' : undefined,
+        },
+        promptLang,
+      )
+      if (generateRefs.some((item) => item.kind === 'prev-shot') && !prompt.includes('延续上一镜')) {
+        prompt = `${prompt}${promptLang === 'en' ? '. Continue the previous shot wardrobe, set dressing, and lighting.' : '。画面延续上一镜的人物穿搭、场景陈设与光线连续性'}`
+      }
+      const generated = await generateShotImage(prompt, {
+        ideaId,
+        shotId: shotRef.current.id,
+        attachReferenceImages: generateRefs.length > 0,
+        referenceImages: generateRefs,
+      })
+      const imageUrl = generated.imageUrl.startsWith('/api/assets/')
+        ? generated.imageUrl
+        : await compressImageBlob(await (await fetch(generated.imageUrl)).blob())
+      onChangeRef.current({
+        ...shotRef.current,
+        imageUrl,
+        imageSource: 'ai-gen',
+        imageLabel: 'AI 生成',
+      })
+      setHint(generated.warning ? `已写入真实生图结果。${generated.warning}` : '已写入真实生图结果。')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '生图失败'
+      setError(message)
+    } finally {
+      setGenerating(false)
+    }
   }
 
   const hasImage = Boolean(shot.imageUrl)
@@ -131,10 +202,10 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
         onDrop={handleDrop}
         className="overflow-hidden border border-line bg-[#fffaf2] outline-none focus:border-accent"
       >
-        <div className="relative aspect-video w-full overflow-hidden">
+        <div className="relative aspect-video w-full overflow-hidden bg-[#120e0a]">
           <button
             type="button"
-            onClick={() => setLightbox(true)}
+            onClick={onOpenLightbox}
             className="block h-full w-full"
             aria-label="放大预览"
           >
@@ -153,7 +224,7 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
           </button>
           {generating && (
             <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs text-[#fff8ef]">
-              正在生成示意帧…
+              正在生成分镜图…
             </span>
           )}
         </div>
@@ -170,7 +241,7 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
             <button
               type="button"
               disabled={generating}
-              onClick={generateFrame}
+              onClick={() => void generateFrame('auto')}
               className="border border-line px-2 py-1 text-[10px] text-accent hover:border-accent disabled:opacity-50"
             >
               {hasImage ? '重新生成' : '生成分镜图'}
@@ -194,12 +265,71 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
               </>
             )}
           </div>
+          {index > 0 && (
+            <label
+              className={`flex items-start gap-2 text-[10px] leading-relaxed ${
+                prevShot?.imageUrl ? 'text-ink' : 'text-muted'
+              }`}
+              data-prev-shot-ref=""
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={Boolean(shot.usePrevShotRef) && Boolean(prevShot?.imageUrl)}
+                disabled={!prevShot?.imageUrl}
+                onChange={(event) => onChange({ ...shot, usePrevShotRef: event.target.checked })}
+              />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5">
+                  参考上一镜
+                  {prevShot?.imageUrl && (
+                    <img
+                      src={prevShot.imageUrl}
+                      alt={`第 ${index} 镜画面`}
+                      className="h-5 w-8 border border-line object-cover"
+                    />
+                  )}
+                </span>
+                <span className="block text-muted">
+                  {prevShot?.imageUrl
+                    ? shot.usePrevShotRef
+                      ? `将携带第 ${index} 镜画面`
+                      : `上一镜已有画面，勾选后生图会带入第 ${index} 镜`
+                    : '需先有上一镜画面'}
+                </span>
+              </span>
+            </label>
+          )}
           <p className="text-[10px] leading-relaxed text-muted">
             {previewStatusLabel(shot)}
             {(hovered || focused) && ' · 聚焦或悬停后可 Ctrl/Cmd+V 粘贴图片'}
           </p>
           {hint && <p className="text-[10px] text-accent">{hint}</p>}
-          {error && <p className="text-[10px] text-red-800">{error}</p>}
+          {error && (
+            <div className="space-y-1">
+              <p className="text-[10px] text-red-800" role="alert">
+                {error}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void generateFrame('auto')}
+                  className="border border-line px-2 py-1 text-[10px] text-accent hover:border-accent disabled:opacity-50"
+                >
+                  重试
+                </button>
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void generateFrame('mock')}
+                  className="border border-line px-2 py-1 text-[10px] text-muted hover:text-ink disabled:opacity-50"
+                >
+                  改用本地示意
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -214,43 +344,6 @@ export function ShotPreview({ shot, index, ideaTitle, visualStyle, tags, preview
         }}
       />
 
-      {lightbox && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6"
-          onClick={() => setLightbox(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="画面预览放大"
-            className="w-full max-w-4xl overflow-hidden border border-line bg-surface"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="aspect-video bg-workspace">
-              {hasImage ? (
-                <img src={shot.imageUrl} alt={previewStatusLabel(shot)} className="h-full w-full object-contain" />
-              ) : (
-                <CompositionPlaceholder
-                  scale={shot.scale}
-                  cameraMove={shot.cameraMove}
-                  visualStyle={visualStyle}
-                  tags={tags}
-                  shotIndex={index}
-                  previewTint={previewTint}
-                />
-              )}
-            </div>
-            <div className="flex items-center justify-between px-4 py-3 text-xs text-muted">
-              <span>
-                镜头 {index + 1} · {previewStatusLabel(shot)}
-              </span>
-              <button type="button" onClick={() => setLightbox(false)} className="text-ink hover:text-accent">
-                关闭
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

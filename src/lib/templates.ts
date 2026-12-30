@@ -1,3 +1,5 @@
+import { enrichImagePrompt } from '../../shared/ai/promptCanon'
+import { annotateReferenceImageIndexes, referenceSlotsFromIdea } from '../../shared/ai/referenceImageIndex'
 import { BUILTIN_TEMPLATES, getBuiltinTemplate } from '../data/styleTemplates'
 import type { Idea, Shot, StyleTemplate } from '../types/storyboard'
 import { paletteForStyle } from './imagePreview'
@@ -5,8 +7,30 @@ import { paletteForStyle } from './imagePreview'
 export const TEMPLATE_MARK_START = '【模板风格】'
 export const TEMPLATE_MARK_END = '【/模板风格】'
 
+const BUILTIN_TEMPLATE_IDS = new Set(BUILTIN_TEMPLATES.map((item) => item.id))
+
+export function isBuiltinTemplateId(id: string): boolean {
+  return BUILTIN_TEMPLATE_IDS.has(id)
+}
+
+export function mergeBuiltinTemplates(stored: StyleTemplate[] = []): StyleTemplate[] {
+  const storedById = new Map(stored.map((item) => [item.id, item]))
+  const builtins = BUILTIN_TEMPLATES.map((builtin) => {
+    const existing = storedById.get(builtin.id)
+    if (!existing) return builtin
+    return {
+      ...builtin,
+      ...existing,
+      id: builtin.id,
+      isCustom: false,
+    }
+  })
+  const custom = stored.filter((item) => item.isCustom && !isBuiltinTemplateId(item.id))
+  return [...builtins, ...custom]
+}
+
 export function listTemplates(customTemplates: StyleTemplate[]): StyleTemplate[] {
-  return [...BUILTIN_TEMPLATES, ...customTemplates.filter((item) => item.isCustom)]
+  return mergeBuiltinTemplates(customTemplates)
 }
 
 export function findTemplate(id: string | undefined, customTemplates: StyleTemplate[]): StyleTemplate | undefined {
@@ -49,12 +73,51 @@ export function applyTemplateToIdea(
     },
     shots: idea.shots.map((shot, index) => {
       const recommended = template.recommendedShots[index % template.recommendedShots.length]
+      const prevShot = index > 0 ? idea.shots[index - 1] : undefined
+      const slots = referenceSlotsFromIdea(idea, shot, prevShot)
+      const promptContext = {
+        visualStyle: idea.visualStyle,
+        characterLabels: idea.characterRefs?.map((item) => item.name || item.label),
+        styleLabel: idea.styleRef?.label,
+        sceneLabel: idea.sceneRef?.imageUrl ? idea.sceneRef.label?.trim() || '场景' : undefined,
+        ...slots,
+      }
       return {
         ...shot,
         scale: options.refreshShots && recommended ? recommended.scale : shot.scale,
         cameraMove: options.refreshShots && recommended ? recommended.cameraMove : shot.cameraMove,
-        imagePrompt: applyTemplateKeywords(shot.imagePrompt, template.imagePromptKeywords, previous?.image),
-        videoPrompt: applyTemplateKeywords(shot.videoPrompt, template.videoPromptKeywords, previous?.video),
+        imagePrompt: annotateReferenceImageIndexes(
+          enrichImagePrompt(
+            applyTemplateKeywords(shot.imagePrompt, template.imagePromptKeywords, previous?.image),
+            promptContext,
+            'zh',
+          ),
+          slots,
+          'zh',
+        ),
+        videoPrompt: annotateReferenceImageIndexes(
+          applyTemplateKeywords(shot.videoPrompt, template.videoPromptKeywords, previous?.video),
+          slots,
+          'zh',
+        ),
+        imagePromptEn: shot.imagePromptEn
+          ? annotateReferenceImageIndexes(
+              enrichImagePrompt(
+                applyTemplateKeywords(shot.imagePromptEn, template.imagePromptKeywords, previous?.image),
+                promptContext,
+                'en',
+              ),
+              slots,
+              'en',
+            )
+          : shot.imagePromptEn,
+        videoPromptEn: shot.videoPromptEn
+          ? annotateReferenceImageIndexes(
+              applyTemplateKeywords(shot.videoPromptEn, template.videoPromptKeywords, previous?.video),
+              slots,
+              'en',
+            )
+          : shot.videoPromptEn,
       }
     }),
   }
@@ -88,5 +151,11 @@ export function applyTemplateToBlankShot(shot: Shot, template: StyleTemplate): S
     ...shot,
     imagePrompt: applyTemplateKeywords(shot.imagePrompt, template.imagePromptKeywords),
     videoPrompt: applyTemplateKeywords(shot.videoPrompt, template.videoPromptKeywords),
+    imagePromptEn: shot.imagePromptEn
+      ? applyTemplateKeywords(shot.imagePromptEn, template.imagePromptKeywords)
+      : shot.imagePromptEn,
+    videoPromptEn: shot.videoPromptEn
+      ? applyTemplateKeywords(shot.videoPromptEn, template.videoPromptKeywords)
+      : shot.videoPromptEn,
   }
 }

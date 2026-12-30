@@ -164,6 +164,35 @@ export const BUILTIN_TEMPLATES: StyleTemplate[] = [
       line: 'rgba(244,114,182,0.35)',
     },
   },
+  {
+    id: 'live-2d-break',
+    name: '实拍+2D破次元',
+    subtitle: 'Live-action + 2D Crossover',
+    description:
+      '真实手机实拍街景/公园作背景，仅参考人物以平面 2D 赛璐璐角色后期合成，避免被做成 3D 毛绒玩偶或人偶服。',
+    defaultTags: ['短视频', 'ACG'],
+    visualStyle: '实拍+2D破次元 · 手机手持实拍 · 平面赛璐璐角色后期合成',
+    imagePromptKeywords:
+      '整体画面为真实手机实拍第一人称视角，带轻微自然手持晃动，背景环境、自然光影、景深与其余路人完全保持真实实拍摄影质感、通透明快；仅参考人物以平面 2D 日系手绘赛璐璐动画角色形式后期合成叠加在实拍画面中，严格保持扁平赛璐璐平涂色块与清晰手绘线条轮廓，脚下仅在真实地面投下自然阴影，保持纯平面 2D 动画质感，不要 3D 渲染、不要毛绒材质、不要人偶服或手办质感。handheld live-action smartphone footage, slight natural handheld shake, photoreal background lighting depth of field and passersby; only the referenced character is a flat 2D hand-drawn Japanese cel-shaded anime character composited as a 2D overlay, crisp hand-drawn outlines and flat cel coloring, natural ground shadow, strictly flat 2D animation look, NOT 3D render, NOT plush toy, NOT kigurumi mascot costume',
+    videoPromptKeywords:
+      '真实手机实拍第一人称手持跟拍，背景与路人保持实拍摄影质感；仅参考人物以平面 2D 日系手绘赛璐璐动画角色后期合成叠加，保持扁平平涂与清晰手绘线条，脚下仅投自然地面阴影，不要 3D 渲染、不要毛绒材质、不要人偶服或手办质感。handheld live-action smartphone footage with slight natural shake; flat 2D hand-drawn Japanese cel-shaded anime character composited as a 2D overlay, crisp hand-drawn outlines and flat cel coloring, natural ground shadow, strictly flat 2D animation look, NOT 3D render, NOT plush toy, NOT kigurumi mascot costume',
+    defaultDurationSec: 30,
+    recommendedShots: [
+      { scale: '全景', cameraMove: '跟镜' },
+      { scale: '中景', cameraMove: '移镜' },
+      { scale: '近景', cameraMove: '固定' },
+      { scale: '特写', cameraMove: '推镜' },
+      { scale: '中景', cameraMove: '拉镜' },
+    ],
+    previewTint: {
+      bg: '#1d2a22',
+      bg2: '#3d5a45',
+      accent: '#f2c14e',
+      glow: '#d7f0c8',
+      subject: '#fff6df',
+      line: 'rgba(242,193,78,0.38)',
+    },
+  },
 ]
 
 export function getBuiltinTemplate(id: string): StyleTemplate | undefined {
