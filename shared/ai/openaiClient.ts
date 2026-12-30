@@ -82,6 +82,19 @@ export async function openaiRequest(
   }
 }
 
+export interface ChatCompletionResult {
+  content: string
+  finishReason: string
+}
+
+export function extractChatFinishReason(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return ''
+  const choices = (payload as { choices?: unknown }).choices
+  if (!Array.isArray(choices) || choices.length === 0) return ''
+  const reason = (choices[0] as { finish_reason?: unknown }).finish_reason
+  return typeof reason === 'string' ? reason : ''
+}
+
 export function extractChatContent(payload: unknown): string {
   if (!payload || typeof payload !== 'object') {
     throw new AiUpstreamError('LLM 返回内容为空或无法解析。', 502, 'empty')
@@ -109,21 +122,55 @@ export function extractChatContent(payload: unknown): string {
   throw new AiUpstreamError('LLM 返回缺少可解析的文本内容。', 502, 'missing content')
 }
 
+function isJsonModeUnsupported(error: unknown): boolean {
+  if (!(error instanceof AiUpstreamError) || error.status !== 400) return false
+  const text = `${error.message} ${error.detail}`.toLowerCase()
+  return /response_format|json_object|json mode|unknown field|unsupported/.test(text) || error.status === 400
+}
+
+export async function createChatCompletionDetailed(
+  endpoint: AiEndpointConfig,
+  messages: ChatMessage[],
+  options: { temperature?: number; maxTokens?: number; timeoutMs?: number; jsonMode?: boolean } = {},
+): Promise<ChatCompletionResult> {
+  const body: Record<string, unknown> = {
+    model: endpoint.model,
+    messages,
+    temperature: options.temperature ?? 0.7,
+    max_tokens: options.maxTokens ?? 4096,
+  }
+  if (options.jsonMode) body.response_format = { type: 'json_object' }
+
+  try {
+    const { payload } = await openaiRequest(endpoint, '/chat/completions', {
+      timeoutMs: options.timeoutMs ?? 90000,
+      body,
+    })
+    return { content: extractChatContent(payload), finishReason: extractChatFinishReason(payload) }
+  } catch (error) {
+    if (options.jsonMode && isJsonModeUnsupported(error)) {
+      const { payload } = await openaiRequest(endpoint, '/chat/completions', {
+        timeoutMs: options.timeoutMs ?? 90000,
+        body: {
+          model: endpoint.model,
+          messages,
+          temperature: options.temperature ?? 0.7,
+          max_tokens: options.maxTokens ?? 4096,
+        },
+      })
+      return { content: extractChatContent(payload), finishReason: extractChatFinishReason(payload) }
+    }
+    throw error
+  }
+}
+
 export async function createChatCompletion(
   endpoint: AiEndpointConfig,
   messages: ChatMessage[],
-  options: { temperature?: number; maxTokens?: number; timeoutMs?: number } = {},
+  options: { temperature?: number; maxTokens?: number; timeoutMs?: number; jsonMode?: boolean } = {},
 ): Promise<string> {
-  const { payload } = await openaiRequest(endpoint, '/chat/completions', {
-    timeoutMs: options.timeoutMs ?? 90000,
-    body: {
-      model: endpoint.model,
-      messages,
-      temperature: options.temperature ?? 0.7,
-      max_tokens: options.maxTokens ?? 4096,
-    },
-  })
-  return extractChatContent(payload)
+  const result = await createChatCompletionDetailed(endpoint, messages, options)
+  return result.content
 }
 
 export async function createImageGeneration(

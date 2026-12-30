@@ -5,7 +5,7 @@ import { completeSynopsisWithFallback, planStoryboardWithFallback, uploadShotAss
 import { compressImageBlob } from '../lib/imagePreview'
 import { MAX_CHARACTER_REFS } from '../lib/referenceImages'
 import { listTemplates } from '../lib/templates'
-import type { CharacterRef, IdeaTag, NewIdeaForm, StoryboardPlan, StoryboardPlanShot, StyleTemplate } from '../types/storyboard'
+import type { CharacterRef, IdeaTag, NewIdeaForm, SceneRef, StoryboardPlan, StoryboardPlanShot, StyleTemplate } from '../types/storyboard'
 
 const TAGS: IdeaTag[] = ['短视频', 'ACG', 'MV']
 const STYLE_PRESETS = ['日系赛璐璐', '电影胶片', '3D 盲盒', '赛博朋克', '写实棚拍']
@@ -59,6 +59,13 @@ function toCharacterRefs(cards: DraftCharacterRef[]): CharacterRef[] {
     })
 }
 
+function toSceneRef(imageUrl: string, note: string): SceneRef | undefined {
+  const url = imageUrl.trim()
+  if (!url) return undefined
+  const label = note.trim()
+  return label ? { imageUrl: url, label } : { imageUrl: url }
+}
+
 export function NewIdeaModal({
   open,
   generating,
@@ -82,6 +89,8 @@ export function NewIdeaModal({
   const [characterNotes, setCharacterNotes] = useState('')
   const [styleNotes, setStyleNotes] = useState('')
   const [characterCards, setCharacterCards] = useState<DraftCharacterRef[]>([])
+  const [sceneImageUrl, setSceneImageUrl] = useState('')
+  const [sceneNote, setSceneNote] = useState('')
   const [templateId, setTemplateId] = useState<string | undefined>(preset?.id)
   const [plan, setPlan] = useState<StoryboardPlan | null>(null)
   const [planDurationInputs, setPlanDurationInputs] = useState<Record<number, string>>({})
@@ -95,6 +104,8 @@ export function NewIdeaModal({
   const replaceInputRef = useRef<HTMLInputElement>(null)
   const replaceIdRef = useRef<string | null>(null)
   const characterSectionRef = useRef<HTMLElement>(null)
+  const sceneInputRef = useRef<HTMLInputElement>(null)
+  const sceneSectionRef = useRef<HTMLElement>(null)
   const busy = generating || planning || completing
 
   useEffect(() => {
@@ -112,6 +123,8 @@ export function NewIdeaModal({
     setCharacterNotes('')
     setStyleNotes('')
     setCharacterCards([])
+    setSceneImageUrl('')
+    setSceneNote('')
     setTemplateId(nextPreset?.id)
     setPlan(null)
     setPlanDurationInputs({})
@@ -154,6 +167,22 @@ export function NewIdeaModal({
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
   }, [open, step, characterCards.length])
+
+  useEffect(() => {
+    if (!open || step !== 1) return
+    const onPaste = (event: ClipboardEvent) => {
+      const section = sceneSectionRef.current
+      if (!section) return
+      if (!section.contains(document.activeElement) && document.activeElement !== section) return
+      const item = [...(event.clipboardData?.items ?? [])].find((entry) => entry.type.startsWith('image/'))
+      const file = item?.getAsFile()
+      if (!file) return
+      event.preventDefault()
+      void setSceneFile(file)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [open, step])
 
   if (!open) return null
 
@@ -202,6 +231,20 @@ export function NewIdeaModal({
     }
   }
 
+  const setSceneFile = async (file: File | undefined) => {
+    if (!file || !file.type.startsWith('image/')) {
+      setRefError('请选择图片文件。')
+      return
+    }
+    try {
+      setRefError(null)
+      const imageUrl = await persistImage(file, 'scene-ref')
+      setSceneImageUrl(imageUrl)
+    } catch {
+      setRefError('场景参考图处理失败，请换一张本地图片再试。')
+    }
+  }
+
   const insertCharacterName = (name: string) => {
     const value = name.trim()
     if (!value) return
@@ -238,8 +281,9 @@ export function NewIdeaModal({
 
   const requestCompleteSynopsis = async () => {
     const refs = toCharacterRefs(characterCards)
-    if (!concept.trim() && !refs.length && !characterNotes.trim()) {
-      setPlanError('请先写下灵感、指定角色名或上传人物参考图。')
+    const sceneRef = toSceneRef(sceneImageUrl, sceneNote)
+    if (!concept.trim() && !refs.length && !characterNotes.trim() && !sceneRef && !sceneNote.trim()) {
+      setPlanError('请先写下灵感、指定角色名、上传人物参考图或场景参考图。')
       return
     }
     setCompleting(true)
@@ -253,6 +297,7 @@ export function NewIdeaModal({
         visualStyle,
         characterNotes,
         characterRefs: refs,
+        sceneRef: sceneRef ?? (sceneNote.trim() ? { imageUrl: '', label: sceneNote.trim() } : undefined),
       })
       setConcept(result.synopsis)
       if (!title.trim() && result.title) setTitle(result.title)
@@ -289,6 +334,7 @@ export function NewIdeaModal({
         characterNotes,
         styleNotes,
         characterRefs: refs,
+        sceneRef: toSceneRef(sceneImageUrl, sceneNote),
       })
       const nextPlan = resizeStoryboardPlan(result.plan, nextCount, nextDuration)
       setPlan(nextPlan)
@@ -397,6 +443,7 @@ export function NewIdeaModal({
       characterNotes,
       styleNotes,
       characterRefs: toCharacterRefs(characterCards),
+      sceneRef: toSceneRef(sceneImageUrl, sceneNote),
       plan: { ...plan, shots, shotCount: nextCount, targetDurationSec: nextDuration },
     })
   }
@@ -422,7 +469,7 @@ export function NewIdeaModal({
         </h2>
         <p className="mt-1 text-sm text-muted">
           {step === 1
-            ? '可先上传人物参考图并指定角色名，再写灵感或让 AI 结合参考图补全故事梗概。'
+            ? '可先上传人物参考图和场景参考图，再写灵感或让 AI 结合参考图补全故事梗概。'
             : '确认或微调 AI 分镜建议后，再按方案生成完整分镜并保存。'}
         </p>
         <p className="mt-2 text-xs tracking-[0.16em] text-accent">{step === 1 ? '第 1 步 · 写想法' : '第 2 步 · 看建议'}</p>
@@ -567,6 +614,71 @@ export function NewIdeaModal({
                     </article>
                   ))}
                 </div>
+              )}
+              {refError && !sceneImageUrl && characterCards.length === 0 && (
+                <p className="mt-2 text-xs text-red-800">{refError}</p>
+              )}
+            </section>
+
+            <section
+              ref={sceneSectionRef}
+              tabIndex={0}
+              className="border border-line bg-[#fffaf2] p-3 outline-none focus:border-accent"
+              aria-label="场景参考图"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-muted">场景参考图</p>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => sceneInputRef.current?.click()}
+                    className="border border-line px-2 py-1 text-[11px] text-accent hover:border-accent"
+                  >
+                    {sceneImageUrl ? '更换' : '上传 / 粘贴'}
+                  </button>
+                  {sceneImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setSceneImageUrl('')}
+                      className="border border-line px-2 py-1 text-[11px] text-muted hover:text-ink"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                ref={sceneInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(event) => {
+                  void setSceneFile(event.target.files?.[0])
+                  event.target.value = ''
+                }}
+              />
+              {sceneImageUrl ? (
+                <div className="mt-2 border border-line bg-surface p-2">
+                  <img src={sceneImageUrl} alt={sceneNote.trim() || '场景参考图'} className="aspect-video w-full object-cover" />
+                  <input
+                    value={sceneNote}
+                    onChange={(event) => setSceneNote(event.target.value)}
+                    placeholder="场景说明 / 备注，例如：白天公园休闲活动广场、前景石板凳、自然日光"
+                    className="mt-2 w-full border border-line px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                    aria-label="场景说明 / 备注"
+                  />
+                </div>
+              ) : (
+                <>
+                  <p className="mt-2 text-xs text-muted">点击上传，或聚焦此栏后 Ctrl/Cmd+V 粘贴。可填写场景说明，方便稳住空间布局与氛围。</p>
+                  <input
+                    value={sceneNote}
+                    onChange={(event) => setSceneNote(event.target.value)}
+                    placeholder="场景说明 / 备注，例如：白天公园休闲活动广场、前景石板凳、自然日光"
+                    className="mt-2 w-full border border-line px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                    aria-label="场景说明 / 备注"
+                  />
+                </>
               )}
               {refError && <p className="mt-2 text-xs text-red-800">{refError}</p>}
             </section>
@@ -981,7 +1093,7 @@ export function NewIdeaModal({
         {(planning || generating || completing) && (
           <p className="mt-4 animate-pulse text-center text-xs text-accent">
             {completing
-              ? '正在结合人物参考图补全故事梗概…'
+              ? '正在结合人物与场景参考图补全故事梗概…'
               : planning
                 ? '正在根据想法整理分镜节奏与逐镜大纲…'
                 : '正在按确认方案生成完整分镜脚本…'}

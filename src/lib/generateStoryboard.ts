@@ -1,4 +1,4 @@
-import type { CameraMove, CharacterRef, Idea, IdeaTag, NewIdeaForm, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
+import type { CameraMove, CharacterRef, Idea, IdeaTag, NewIdeaForm, SceneRef, Shot, ShotScale, StyleTemplate } from '../types/storyboard'
 import { characterCastLabels, normalizeCharacterCast } from '../../shared/ai/characterCast'
 import { planShotDialogue } from '../../shared/ai/dialoguePacing'
 import { enrichShotPrompts } from '../../shared/ai/promptCanon'
@@ -26,6 +26,21 @@ function speakerName(form: NewIdeaForm): string {
 function boundCharacterRefs(form: NewIdeaForm): CharacterRef[] | undefined {
   const refs = normalizeCharacterCast(form.characterRefs)
   return refs.length ? refs : undefined
+}
+
+function boundSceneRef(form: NewIdeaForm): SceneRef | undefined {
+  const imageUrl = form.sceneRef?.imageUrl?.trim()
+  if (!imageUrl) return undefined
+  const label = form.sceneRef?.label?.trim()
+  return label ? { imageUrl, label } : { imageUrl }
+}
+
+function scenePromptContext(form: NewIdeaForm) {
+  const sceneRef = boundSceneRef(form)
+  return {
+    sceneLabel: sceneRef ? sceneRef.label?.trim() || '场景' : undefined,
+    sceneRefEnabled: Boolean(sceneRef),
+  }
 }
 
 function pickTemplates(form: NewIdeaForm) {
@@ -147,6 +162,7 @@ export function generateShotsFromForm(form: NewIdeaForm, styleTemplate?: StyleTe
         visualStyle: form.visualStyle,
         characterLabels: characterCastLabels(form.characterRefs),
         characterRefCount: (form.characterRefs ?? []).filter((item) => item.imageUrl?.trim()).length,
+        ...scenePromptContext(form),
         allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
       },
     )
@@ -174,6 +190,7 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
   const tags: IdeaTag[] = form.tags.length ? form.tags : ['短视频']
   const characterRefs = boundCharacterRefs(form)
   const characterLabels = characterCastLabels(characterRefs)
+  const sceneRef = boundSceneRef(form)
   return {
     id: uid(),
     title: form.title.trim() || form.plan?.title?.trim() || form.concept?.trim().slice(0, 18) || '未命名点子',
@@ -187,6 +204,7 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
           visualStyle: form.visualStyle.trim() || styleTemplate?.visualStyle,
           characterLabels,
           characterRefCount: characterRefs?.length ?? 0,
+          ...scenePromptContext(form),
           allowBgm: /BGM|背景音乐|配乐/.test(`${form.concept || ''} ${form.title}`),
         },
       ),
@@ -201,7 +219,8 @@ export function createIdeaFromShots(form: NewIdeaForm, shots: Shot[], styleTempl
       : undefined,
     characterRefs,
     characterRefImage: characterRefs?.[0]?.imageUrl,
-    attachReferenceImages: characterRefs?.length ? true : undefined,
+    sceneRef,
+    attachReferenceImages: characterRefs?.length || sceneRef ? true : undefined,
   }
 }
 

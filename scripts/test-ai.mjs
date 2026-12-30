@@ -631,7 +631,7 @@ try {
     platform: 'node',
     outfile: generateBundled,
   })
-  const { generateShotsFromForm } = await import(generateBundled)
+  const { generateShotsFromForm, createIdeaFromForm } = await import(generateBundled)
   const localOneShots = generateShotsFromForm({
     title: '一秒转身',
     tags: ['短视频'],
@@ -702,6 +702,45 @@ try {
   assert(synopsisFallback.payload.source === 'mock', 'missing key complete-synopsis should use local mock')
   assert(String(synopsisFallback.payload.synopsis).includes('小咕嘎'), 'mock synopsis should use specified character name')
   assert(String(synopsisFallback.payload.title).includes('小咕嘎'), 'mock synopsis should suggest a title from character name')
+
+  const synopsisSceneFallback = await jsonFetch('/api/ai/complete-synopsis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '白天去公园散步',
+      visualStyle: '水彩绘本',
+      tags: ['短视频'],
+      sceneRef: { imageUrl: '/api/assets/draft-new-idea/scene-ref.png', label: '白天公园休闲活动广场、前景石板凳、自然日光' },
+    }),
+  })
+  assert(synopsisSceneFallback.response.ok, `scene complete-synopsis mock failed: ${JSON.stringify(synopsisSceneFallback.payload)}`)
+  assert(String(synopsisSceneFallback.payload.synopsis).includes('白天公园休闲活动广场'), 'mock synopsis should keep scene note')
+
+  const jsonBundled = join(workdir, 'json-extract.mjs')
+  await build({
+    entryPoints: ['shared/ai/jsonExtract.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: jsonBundled,
+  })
+  const { parseModelJson } = await import(jsonBundled)
+  const thinkParsed = parseModelJson('<think>先推理</think>\n{"title":"雨巷","synopsis":"女主回头。"}')
+  assert(thinkParsed.title === '雨巷', 'think-wrapped JSON should parse')
+  const unclosedThink = parseModelJson('<think>未闭合推理\n{"title":"雨巷","synopsis":"女主回头。"}')
+  assert(unclosedThink.synopsis === '女主回头。', 'unclosed think block should still parse trailing JSON')
+  const fencedParsed = parseModelJson('说明如下：\n```json\n{"title":"雨巷","synopsis":"女主回头。"}\n```\n谢谢')
+  assert(fencedParsed.title === '雨巷', 'markdown-fenced JSON should parse')
+  const unclosedFence = parseModelJson('```json\n{"title":"雨巷","synopsis":"女主回头。"}')
+  assert(unclosedFence.title === '雨巷', 'unclosed markdown fence should parse')
+  const newlineParsed = parseModelJson('{"synopsis":"第一行\n第二行"}')
+  assert(String(newlineParsed.synopsis).includes('第一行') && String(newlineParsed.synopsis).includes('第二行'), 'raw newline inside JSON string should be repaired')
+  const commaParsed = parseModelJson('{"shots":[{"id":1,},],}')
+  assert(Array.isArray(commaParsed.shots) && commaParsed.shots[0].id === 1, 'trailing commas should be repaired')
+  const quoteParsed = parseModelJson('{"subtitle":"女主说"今晚回去"，口型同步"}')
+  assert(String(quoteParsed.subtitle).includes('今晚回去'), 'unescaped quotes in Chinese dialogue should be repaired')
+  const noisyParsed = parseModelJson('前言 {"title":"雨巷","nested":{"ok":true}} 后记 {"ignore":true}')
+  assert(noisyParsed.title === '雨巷' && noisyParsed.nested.ok === true, 'balanced extraction should ignore trailing prose and extra objects')
 
   const refineFallback = await jsonFetch('/api/ai/refine-shot', {
     method: 'POST',
@@ -1227,6 +1266,139 @@ try {
     namedStoryboard.payload.shots.every((shot) => String(shot.imagePrompt).includes('小咕嘎') || String(shot.imagePrompt).includes('人物外观严格参考')),
     'named storyboard should keep character reference wording',
   )
+
+  const draftSceneAsset = await jsonFetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ideaId: 'draft-new-idea', shotId: 'scene-ref', dataUrl: TINY_PNG }),
+  })
+  assert(draftSceneAsset.response.ok && String(draftSceneAsset.payload.imageUrl).startsWith('/api/assets/'), 'synopsis scene upload failed')
+
+  const synopsisSceneVision = await jsonFetch('/api/ai/complete-synopsis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '白天去公园散步',
+      visualStyle: '水彩绘本',
+      tags: ['短视频'],
+      characterRefs: [
+        {
+          id: 'c-scene',
+          name: '小咕嘎',
+          label: '小咕嘎',
+          imageUrl: synopsisAsset.payload.imageUrl,
+        },
+      ],
+      sceneRef: { imageUrl: draftSceneAsset.payload.imageUrl, label: '白天公园休闲活动广场、前景石板凳、自然日光' },
+    }),
+  })
+  assert(synopsisSceneVision.response.ok, `scene complete-synopsis vision failed: ${JSON.stringify(synopsisSceneVision.payload)}`)
+  assert(synopsisSceneVision.payload.mode === 'vision', 'scene complete-synopsis should prefer vision')
+  const lastSceneVision = await fetch(`http://127.0.0.1:${mockPort}/debug/last-chat`).then((response) => response.json())
+  const sceneVisionContent = lastSceneVision?.messages?.[1]?.content
+  assert(Array.isArray(sceneVisionContent), 'scene vision complete-synopsis should send multimodal content')
+  assert(
+    sceneVisionContent.filter((part) => part?.type === 'image_url').length >= 2,
+    'scene vision complete-synopsis should send character and scene images',
+  )
+  assert(
+    sceneVisionContent.some((part) => part?.type === 'text' && String(part?.text || '').includes('白天公园休闲活动广场')),
+    'scene vision complete-synopsis text should include scene note',
+  )
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, model: 'mock-novision' } }),
+  })
+  const synopsisSceneText = await jsonFetch('/api/ai/complete-synopsis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '白天去公园散步',
+      visualStyle: '水彩绘本',
+      tags: ['短视频'],
+      sceneRef: { imageUrl: draftSceneAsset.payload.imageUrl, label: '白天公园休闲活动广场、前景石板凳、自然日光' },
+    }),
+  })
+  assert(synopsisSceneText.response.ok, `scene complete-synopsis text fallback failed: ${JSON.stringify(synopsisSceneText.payload)}`)
+  assert(synopsisSceneText.payload.mode === 'text', 'non-vision scene complete-synopsis should fall back to text')
+  const lastSceneText = await fetch(`http://127.0.0.1:${mockPort}/debug/last-chat`).then((response) => response.json())
+  assert(typeof lastSceneText?.messages?.[1]?.content === 'string', 'scene text fallback should send plain text')
+  assert(String(lastSceneText.messages[1].content).includes('白天公园休闲活动广场'), 'scene text fallback should include scene note')
+  assert(!JSON.stringify(lastSceneText.messages).includes('image_url'), 'scene text fallback should not send image_url')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, model: 'mock-fence' } }),
+  })
+
+  const scenePlan = await jsonFetch('/api/ai/plan-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      concept: '白天小咕嘎在公园散步。',
+      title: '公园日光',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 30,
+      shotCount: 4,
+      tags: ['短视频'],
+      characterRefs: [{ id: 'c-plan-scene', name: '小咕嘎', label: '小咕嘎', imageUrl: synopsisAsset.payload.imageUrl }],
+      sceneRef: { imageUrl: draftSceneAsset.payload.imageUrl, label: '白天公园休闲活动广场、前景石板凳、自然日光' },
+    }),
+  })
+  assert(scenePlan.response.ok, `scene plan failed: ${JSON.stringify(scenePlan.payload)}`)
+  const lastScenePlan = await fetch(`http://127.0.0.1:${mockPort}/debug/last-chat`).then((response) => response.json())
+  assert(JSON.stringify(lastScenePlan).includes('白天公园休闲活动广场'), 'plan-storyboard should receive scene note')
+
+  const newIdeaSceneStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '公园日光',
+      concept: '白天小咕嘎在公园散步。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 30,
+      shotCount: 4,
+      tags: ['短视频'],
+      characterRefs: [{ id: 'c-gen-scene', name: '小咕嘎', label: '小咕嘎', imageUrl: synopsisAsset.payload.imageUrl }],
+      sceneRef: { imageUrl: draftSceneAsset.payload.imageUrl, label: '白天公园休闲活动广场、前景石板凳、自然日光' },
+    }),
+  })
+  assert(newIdeaSceneStoryboard.response.ok, `new-idea scene storyboard failed: ${JSON.stringify(newIdeaSceneStoryboard.payload)}`)
+  for (const shot of newIdeaSceneStoryboard.payload.shots) {
+    assert(String(shot.videoPrompt).includes('人物参考图 @image 1'), `new-idea scene videoPrompt missing character @image 1: ${shot.videoPrompt}`)
+    assert(String(shot.videoPrompt).includes('场景参考图 @image 2'), `new-idea scene videoPrompt missing scene @image 2: ${shot.videoPrompt}`)
+    assert(String(shot.imagePrompt).includes('场景参考图 @image 2'), `new-idea scene imagePrompt missing scene @image 2: ${shot.imagePrompt}`)
+    assert(String(shot.videoPromptEn || '').includes('scene reference image @image 2'), `new-idea scene videoPromptEn missing scene @image 2: ${shot.videoPromptEn}`)
+  }
+
+  const boundSceneIdea = createIdeaFromForm({
+    title: '公园日光',
+    tags: ['短视频'],
+    visualStyle: '水彩绘本',
+    targetDurationSec: 12,
+    shotCount: 2,
+    concept: '白天小咕嘎在公园散步。',
+    characterRefs: [{ id: 'c-bind-scene', name: '小咕嘎', label: '小咕嘎', imageUrl: synopsisAsset.payload.imageUrl }],
+    sceneRef: { imageUrl: draftSceneAsset.payload.imageUrl, label: '白天公园休闲活动广场、前景石板凳、自然日光' },
+  })
+  assert(boundSceneIdea.sceneRef?.imageUrl === draftSceneAsset.payload.imageUrl, 'createIdeaFromForm should bind scene reference image')
+  assert(boundSceneIdea.sceneRef?.label === '白天公园休闲活动广场、前景石板凳、自然日光', 'createIdeaFromForm should bind scene note')
+  assert(String(boundSceneIdea.shots[0].videoPrompt).includes('场景参考图 @image 2'), `bound idea videoPrompt missing scene @image 2: ${boundSceneIdea.shots[0].videoPrompt}`)
+
+  const localSceneShots = generateShotsFromForm({
+    title: '公园日光',
+    tags: ['短视频'],
+    visualStyle: '水彩绘本',
+    targetDurationSec: 12,
+    shotCount: 2,
+    concept: '白天小咕嘎在公园散步。',
+    characterRefs: [{ id: 'c-local-scene', name: '小咕嘎', label: '小咕嘎', imageUrl: synopsisAsset.payload.imageUrl }],
+    sceneRef: { imageUrl: draftSceneAsset.payload.imageUrl, label: '白天公园休闲活动广场' },
+  })
+  assert(String(localSceneShots[0].videoPrompt).includes('场景参考图 @image 2'), `local generate missing scene @image 2: ${localSceneShots[0].videoPrompt}`)
 
   const sceneStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
     method: 'POST',
@@ -1957,6 +2129,77 @@ try {
   assert(!encodedTraversal.body.toString('utf8').includes('"name": "aigc-storyboard"'), 'encoded traversal leaked package.json')
 
   assert(listAssetFiles().length >= 4, 'expected generated, uploaded and migrated files under assets dir')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, apiKey: 'sk-test-llm-key', model: 'mock-no-json-mode' } }),
+  })
+  const jsonModeFallback = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '雨巷旧信',
+      concept: '雨夜里女主捡到一封旧信。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 12,
+      shotCount: 2,
+      tags: ['短视频'],
+    }),
+  })
+  assert(jsonModeFallback.response.ok, `response_format fallback failed: ${JSON.stringify(jsonModeFallback.payload)}`)
+  const lastJsonModeChat = await fetch(`http://127.0.0.1:${mockPort}/debug/last-chat`).then((response) => response.json())
+  assert(!lastJsonModeChat.response_format, 'unsupported response_format should be dropped on retry')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, apiKey: 'sk-test-llm-key', model: 'mock-json-repair' } }),
+  })
+  const repairedStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '雨巷旧信',
+      concept: '雨夜里女主捡到一封旧信。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 12,
+      shotCount: 2,
+      tags: ['短视频'],
+    }),
+  })
+  assert(repairedStoryboard.response.ok, `json repair retry failed: ${JSON.stringify(repairedStoryboard.payload)}`)
+  assert(Array.isArray(repairedStoryboard.payload.shots) && repairedStoryboard.payload.shots.length === 2, 'json repair retry should return parsed shots')
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, apiKey: 'sk-test-llm-key', model: 'mock-json-length' } }),
+  })
+  const truncatedStoryboard = await jsonFetch('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '雨巷旧信',
+      concept: '雨夜里女主捡到一封旧信。',
+      visualStyle: '水彩绘本',
+      targetDurationSec: 12,
+      shotCount: 2,
+      tags: ['短视频'],
+    }),
+  })
+  assert(!truncatedStoryboard.response.ok, 'truncated model output should fail')
+  assert(
+    String(truncatedStoryboard.payload.error || '').includes('finish_reason=length') &&
+      String(truncatedStoryboard.payload.error || '').includes('截断'),
+    `truncated output should mention finish_reason=length: ${JSON.stringify(truncatedStoryboard.payload)}`,
+  )
+
+  await jsonFetch('/api/ai/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ llm: { baseUrl: mockBase, apiKey: 'sk-test-llm-key', model: 'mock-fence' } }),
+  })
 
   console.log('AI end-to-end test passed')
 } catch (error) {

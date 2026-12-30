@@ -53,7 +53,7 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
       ? `画风参考：${input.styleLabel}。每个镜头都要写：画面风格与色调严格参考画风参考图（${input.styleLabel}）。`
       : `画风参考跟随视觉风格「${input.visualStyle}」。每个镜头都要写：画面风格与色调严格参考画风参考图。`,
     input.sceneLabel !== undefined
-      ? '已提供场景参考图。每个镜头都要写：场景严格参考场景参考图中的空间布局与光影。英文对应写 Scene strictly follows the scene reference image layout and lighting。'
+      ? `已提供场景参考图${input.sceneLabel && input.sceneLabel !== '场景' ? `，场景说明：${input.sceneLabel}` : ''}。每个镜头都要写：场景严格参考场景参考图中的空间布局与光影。英文对应写 Scene strictly follows the scene reference image layout and lighting。`
       : '当前未提供场景参考图，不要写场景参考图相关说明。',
     '每张实际启用的参考图都要按连续编号标注 @image N：先人物参考图，再画风参考图，再场景参考图；未上传的参考图不占号。中英文编号必须一致。',
   ].join('\n')
@@ -76,6 +76,7 @@ export function buildStoryboardMessages(input: StoryboardPromptInput): Array<{ r
       content: [
         '你是专业分镜导演，负责把创作者的点子写成可执行的中文分镜脚本。',
         '只输出 JSON，不要解释，不要 Markdown 标题。',
+        'JSON 字符串里的中文对话使用中文全角引号 “”，不要写未转义的英文双引号。',
         'JSON 结构必须是：{"shots":[...]}。',
         '每个镜头必须包含字段：scale, cameraMove, durationSec, sceneDescription, subtitle, audio, beats, imagePrompt, videoPrompt, imagePromptEn, videoPromptEn。',
         `scale 只能是：${SHOT_SCALES.join('、')}。`,

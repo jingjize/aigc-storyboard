@@ -145,5 +145,6 @@ export interface NewIdeaForm {
   characterNotes?: string
   styleNotes?: string
   characterRefs?: CharacterRef[]
+  sceneRef?: SceneRef | null
   plan?: StoryboardPlan
 }

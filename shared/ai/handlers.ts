@@ -6,13 +6,15 @@ import { isEndpointConfigured, readAiPublicConfig, readAiRuntimeConfig, writeAiR
 import { readBody, sendJson } from './http'
 import { imageUrlToWaveSpeedInput, persistImageDataUrl } from '../assets'
 import { resolveGeneratedImage } from './imageResult'
-import { AiUpstreamError, createChatCompletion, createImageGeneration, testEndpointConnectivity } from './openaiClient'
+import { AiUpstreamError, createImageGeneration, testEndpointConnectivity } from './openaiClient'
+import { requestParsedModelJson } from './llmJson'
 import { userRequestedBgm } from './audioCanon'
 import { parseStoryboardContent, StoryboardParseError } from './parseStoryboard'
 import { characterCastLabels, characterCastNotes, normalizeCharacterCast } from './characterCast'
 import {
   buildCompleteSynopsisMessages,
   buildLocalSynopsis,
+  normalizeSynopsisSceneRef,
   parseCompleteSynopsis,
   synopsisImageUrls,
 } from './completeSynopsis'
@@ -241,6 +243,7 @@ export async function handleCompleteSynopsis(req: IncomingMessage, res: ServerRe
       tags?: string[]
       characterNotes?: string
       characterRefs?: unknown
+      sceneRef?: unknown
     }
     const input = {
       concept: typeof body.concept === 'string' ? body.concept : '',
@@ -249,9 +252,16 @@ export async function handleCompleteSynopsis(req: IncomingMessage, res: ServerRe
       tags: Array.isArray(body.tags) ? body.tags.filter((tag): tag is string => typeof tag === 'string') : undefined,
       characterNotes: typeof body.characterNotes === 'string' ? body.characterNotes : undefined,
       characterRefs: normalizeCharacterCast(body.characterRefs),
+      sceneRef: normalizeSynopsisSceneRef(body.sceneRef),
     }
-    if (!input.concept.trim() && !input.characterRefs.length && !input.characterNotes?.trim()) {
-      sendJson(res, 400, { error: '补全梗概需要提供灵感、角色名或人物参考图。' })
+    if (
+      !input.concept.trim() &&
+      !input.characterRefs.length &&
+      !input.characterNotes?.trim() &&
+      !input.sceneRef?.imageUrl &&
+      !input.sceneRef?.label
+    ) {
+      sendJson(res, 400, { error: '补全梗概需要提供灵感、角色名、人物参考图或场景参考图。' })
       return
     }
 
@@ -273,20 +283,30 @@ export async function handleCompleteSynopsis(req: IncomingMessage, res: ServerRe
 
     if (imageDataUrls.length) {
       try {
-        const content = await createChatCompletion(runtime.llm, buildCompleteSynopsisMessages(input, imageDataUrls))
-        sendJson(res, 200, { source: 'llm', mode: 'vision', ...parseCompleteSynopsis(content, input) })
+        const parsed = await requestParsedModelJson(
+          runtime.llm,
+          buildCompleteSynopsisMessages(input, imageDataUrls),
+          (content) => parseCompleteSynopsis(content, input),
+          { maxTokens: 2048 },
+        )
+        sendJson(res, 200, { source: 'llm', mode: 'vision', ...parsed })
         return
       } catch (error) {
         if (!isVisionUnsupported(error)) throw error
       }
     }
 
-    const content = await createChatCompletion(runtime.llm, buildCompleteSynopsisMessages(input))
+    const parsed = await requestParsedModelJson(
+      runtime.llm,
+      buildCompleteSynopsisMessages(input),
+      (content) => parseCompleteSynopsis(content, input),
+      { maxTokens: 2048 },
+    )
     sendJson(res, 200, {
       source: 'llm',
       mode: 'text',
-      warning: imageDataUrls.length ? '当前模型不支持视觉输入，已改用角色设定文本模式补全梗概。' : undefined,
-      ...parseCompleteSynopsis(content, input),
+      warning: imageDataUrls.length ? '当前模型不支持视觉输入，已改用角色与场景设定文本模式补全梗概。' : undefined,
+      ...parsed,
     })
   } catch (error) {
     const payload = asErrorPayload(error)
@@ -301,7 +321,11 @@ export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResp
   }
 
   try {
-    const body = (await parseJsonBody(req)) as Partial<NewIdeaForm> & { ideaPrompt?: string; characterRefs?: unknown }
+    const body = (await parseJsonBody(req)) as Partial<NewIdeaForm> & {
+      ideaPrompt?: string
+      characterRefs?: unknown
+      sceneRef?: unknown
+    }
     const concept = (typeof body.concept === 'string' ? body.concept : typeof body.ideaPrompt === 'string' ? body.ideaPrompt : '').trim()
     if (!concept) {
       sendJson(res, 400, { error: '分镜规划需要提供创意想法或故事梗概。' })
@@ -311,6 +335,7 @@ export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResp
       ? body.tags.filter((tag): tag is IdeaTag => IDEA_TAGS.includes(tag as IdeaTag))
       : (['短视频'] as IdeaTag[])
     const characterRefs = normalizeCharacterCast(body.characterRefs)
+    const sceneRef = normalizeSynopsisSceneRef(body.sceneRef)
     const input = {
       concept,
       title: typeof body.title === 'string' ? body.title : undefined,
@@ -321,14 +346,20 @@ export async function handlePlanStoryboard(req: IncomingMessage, res: ServerResp
       characterNotes: characterCastNotes(characterRefs, typeof body.characterNotes === 'string' ? body.characterNotes : undefined) || undefined,
       characterLabels: characterCastLabels(characterRefs),
       styleNotes: typeof body.styleNotes === 'string' ? body.styleNotes : undefined,
+      sceneLabel: sceneRef?.imageUrl ? sceneRef.label?.trim() || '场景' : sceneRef?.label,
     }
     const runtime = readAiRuntimeConfig()
     if (!isEndpointConfigured(runtime.llm)) {
       sendJson(res, 200, { source: 'mock', plan: buildLocalStoryboardPlan(input) })
       return
     }
-    const content = await createChatCompletion(runtime.llm, buildPlanStoryboardMessages(input))
-    sendJson(res, 200, { source: 'llm', plan: parseStoryboardPlan(content, input) })
+    const plan = await requestParsedModelJson(
+      runtime.llm,
+      buildPlanStoryboardMessages(input),
+      (content) => parseStoryboardPlan(content, input),
+      { maxTokens: 4096 },
+    )
+    sendJson(res, 200, { source: 'llm', plan })
   } catch (error) {
     const payload = asErrorPayload(error)
     sendJson(res, payload.status, payload.body)
@@ -397,7 +428,7 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
       bodyRefs.styleRef && typeof bodyRefs.styleRef === 'object' && typeof (bodyRefs.styleRef as { imageUrl?: string }).imageUrl === 'string' && (bodyRefs.styleRef as { imageUrl?: string }).imageUrl?.trim(),
     )
     const characterRefCount = characterRefs.filter((item) => item.imageUrl?.trim()).length
-    const content = await createChatCompletion(
+    const shots = await requestParsedModelJson(
       runtime.llm,
       buildStoryboardMessages({
         title,
@@ -417,26 +448,28 @@ export async function handleGenerateStoryboard(req: IncomingMessage, res: Server
         styleRefEnabled,
         sceneRefEnabled: sceneLabel !== undefined,
       }),
-    )
-    const shots = parseStoryboardContent(content, {
-      targetDurationSec,
-      visualStyle,
-      template,
-      shotCount,
-      plan,
-        references: {
-          characterLabels,
-          styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
-          sceneLabel,
-          characterRefCount,
-          styleRefEnabled,
-          sceneRefEnabled: sceneLabel !== undefined,
+      (content) =>
+        parseStoryboardContent(content, {
+          targetDurationSec,
           visualStyle,
-        allowBgm: userRequestedBgm(
-          [concept, title, body.characterNotes, body.styleNotes].filter((item) => typeof item === 'string').join('\n'),
-        ),
-      },
-    })
+          template,
+          shotCount,
+          plan,
+          references: {
+            characterLabels,
+            styleLabel: typeof bodyRefs.styleRef?.label === 'string' ? bodyRefs.styleRef.label : undefined,
+            sceneLabel,
+            characterRefCount,
+            styleRefEnabled,
+            sceneRefEnabled: sceneLabel !== undefined,
+            visualStyle,
+            allowBgm: userRequestedBgm(
+              [concept, title, body.characterNotes, body.styleNotes].filter((item) => typeof item === 'string').join('\n'),
+            ),
+          },
+        }),
+      { maxTokens: Math.min(16384, 4096 + Math.max(1, shotCount || plan?.shotCount || 5) * 1400), timeoutMs: 120000 },
+    )
     sendJson(res, 200, { source: 'llm', shots })
   } catch (error) {
     const payload = asErrorPayload(error)
@@ -502,8 +535,13 @@ export async function handleRefineShot(req: IncomingMessage, res: ServerResponse
       sendJson(res, 200, { source: 'mock', shot: applyLocalShotRefine(input) })
       return
     }
-    const content = await createChatCompletion(runtime.llm, buildRefineShotMessages(input))
-    sendJson(res, 200, { source: 'llm', shot: parseRefinedShot(content, shot, idea, instruction, input.scope) })
+    const refined = await requestParsedModelJson(
+      runtime.llm,
+      buildRefineShotMessages(input),
+      (content) => parseRefinedShot(content, shot, idea, instruction, input.scope),
+      { maxTokens: 6144 },
+    )
+    sendJson(res, 200, { source: 'llm', shot: refined })
   } catch (error) {
     const payload = asErrorPayload(error)
     sendJson(res, payload.status, payload.body)
@@ -562,8 +600,13 @@ export async function handleRefineStoryboard(req: IncomingMessage, res: ServerRe
       sendJson(res, 200, { source: 'mock', ...applyLocalStoryboardRefine(input) })
       return
     }
-    const content = await createChatCompletion(runtime.llm, buildRefineStoryboardMessages(input))
-    sendJson(res, 200, { source: 'llm', ...parseRefinedStoryboard(content, shots, idea, instruction, input.scope) })
+    const refined = await requestParsedModelJson(
+      runtime.llm,
+      buildRefineStoryboardMessages(input),
+      (content) => parseRefinedStoryboard(content, shots, idea, instruction, input.scope),
+      { maxTokens: Math.min(16384, 4096 + shots.length * 1400), timeoutMs: 120000 },
+    )
+    sendJson(res, 200, { source: 'llm', ...refined })
   } catch (error) {
     const payload = asErrorPayload(error)
     sendJson(res, payload.status, payload.body)

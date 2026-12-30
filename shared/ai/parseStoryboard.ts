@@ -5,42 +5,12 @@ import { planShotDialogue } from './dialoguePacing'
 import { enrichShotPrompts, type PromptReferenceContext } from './promptCanon'
 import { fallbackMove, fallbackScale } from './storyboardPrompt'
 import { ensureDialoguePacingBeats, normalizeBeats } from './shotBeats'
+import { extractJsonText, parseModelJson, StoryboardParseError } from './jsonExtract'
 
-export class StoryboardParseError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'StoryboardParseError'
-  }
-}
+export { extractJsonText, parseModelJson, StoryboardParseError }
 
 function uid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
-}
-
-export function extractJsonText(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed) throw new StoryboardParseError('模型返回为空，无法解析分镜 JSON。')
-
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const candidate = (fenced?.[1] ?? trimmed).trim()
-
-  const objectStart = candidate.indexOf('{')
-  const arrayStart = candidate.indexOf('[')
-  let start = -1
-  if (objectStart >= 0 && arrayStart >= 0) start = Math.min(objectStart, arrayStart)
-  else start = Math.max(objectStart, arrayStart)
-  if (start < 0) {
-    throw new StoryboardParseError('模型返回中未找到 JSON 对象或数组。')
-  }
-
-  const sliced = candidate.slice(start)
-  const endObject = sliced.lastIndexOf('}')
-  const endArray = sliced.lastIndexOf(']')
-  const end = Math.max(endObject, endArray)
-  if (end < 0) {
-    throw new StoryboardParseError('模型返回的 JSON 不完整。')
-  }
-  return sliced.slice(0, end + 1)
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -110,10 +80,10 @@ export function parseStoryboardContent(
 ): Shot[] {
   let parsed: unknown
   try {
-    parsed = JSON.parse(extractJsonText(raw)) as unknown
+    parsed = parseModelJson(raw)
   } catch (error) {
     if (error instanceof StoryboardParseError) throw error
-    throw new StoryboardParseError('模型返回的 JSON 无法解析，请重试或改用本地模拟生成。')
+    throw new StoryboardParseError('模型返回的 JSON 无法解析，请重试或改用本地模拟生成。原因：JSON 语法错误')
   }
 
   const records = collectShotRecords(parsed)

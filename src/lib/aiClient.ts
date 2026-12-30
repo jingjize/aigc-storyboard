@@ -117,7 +117,7 @@ export async function testAiConnectivity(target: 'llm' | 'image' | 'both' = 'bot
 }
 
 export async function completeSynopsisWithFallback(
-  form: Pick<NewIdeaForm, 'title' | 'tags' | 'visualStyle' | 'concept' | 'characterNotes' | 'characterRefs'>,
+  form: Pick<NewIdeaForm, 'title' | 'tags' | 'visualStyle' | 'concept' | 'characterNotes' | 'characterRefs' | 'sceneRef'>,
 ): Promise<{ title: string; synopsis: string; source: 'llm' | 'mock'; mode: 'vision' | 'text' | 'mock'; warning?: string }> {
   const local = () => buildLocalSynopsis(form)
   try {
@@ -160,7 +160,16 @@ export async function completeSynopsisWithFallback(
 export async function planStoryboardWithFallback(
   form: Pick<
     NewIdeaForm,
-    'title' | 'tags' | 'visualStyle' | 'targetDurationSec' | 'concept' | 'shotCount' | 'characterNotes' | 'styleNotes' | 'characterRefs'
+    | 'title'
+    | 'tags'
+    | 'visualStyle'
+    | 'targetDurationSec'
+    | 'concept'
+    | 'shotCount'
+    | 'characterNotes'
+    | 'styleNotes'
+    | 'characterRefs'
+    | 'sceneRef'
   >,
 ): Promise<{ plan: StoryboardPlan; source: 'llm' | 'mock'; warning?: string }> {
   const local = () =>
@@ -174,6 +183,7 @@ export async function planStoryboardWithFallback(
       characterNotes: form.characterNotes,
       characterLabels: characterCastLabels(form.characterRefs),
       styleNotes: form.styleNotes,
+      sceneLabel: form.sceneRef?.imageUrl ? form.sceneRef.label?.trim() || '场景' : undefined,
     })
 
   try {

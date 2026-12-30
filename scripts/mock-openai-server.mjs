@@ -69,6 +69,7 @@ const wavespeedStats = {
 }
 
 let lastChatBody = null
+let chatCount = 0
 
 function pickCharacterName(userText) {
   const patterns = [/指定角色：([^\\n"]+)/, /人物参考角色：([^。\\n"]+)/]
@@ -460,6 +461,11 @@ const server = createServer(async (req, res) => {
     return
   }
 
+  if (req.method === 'GET' && path === '/debug/chat-count') {
+    send(res, 200, { count: chatCount })
+    return
+  }
+
   if (!auth.startsWith('Bearer ') || auth.slice(7).trim() === '' || auth.includes('invalid')) {
     unauthorized(res)
     return
@@ -473,6 +479,7 @@ const server = createServer(async (req, res) => {
   if (req.method === 'POST' && path === '/chat/completions') {
     const body = JSON.parse((await readBody(req)) || '{}')
     lastChatBody = body
+    chatCount += 1
     const model = String(body.model || '')
     if (model.includes('401')) {
       unauthorized(res)
@@ -480,6 +487,10 @@ const server = createServer(async (req, res) => {
     }
     if (model.includes('500')) {
       send(res, 500, { error: { message: 'mock llm exploded' } })
+      return
+    }
+    if (model.includes('no-json-mode') && body.response_format) {
+      send(res, 400, { error: { message: 'response_format json_object is not supported' } })
       return
     }
     const userText = JSON.stringify(body.messages || [])
@@ -490,10 +501,11 @@ const server = createServer(async (req, res) => {
       return
     }
     const fenced = model.includes('fence') || userText.includes('fence')
-    const content = withCharacterName(
+    const repairing = userText.includes('json-repair')
+    let content = withCharacterName(
       lastUserText === 'ping'
         ? 'ok'
-        : userText.includes('complete-synopsis')
+        : userText.includes('complete-synopsis') || (repairing && model.includes('json-repair') && userText.includes('synopsis'))
           ? synopsisPayload(fenced, userText)
           : userText.includes('plan-storyboard')
             ? planPayload(fenced, userText)
@@ -504,9 +516,18 @@ const server = createServer(async (req, res) => {
                 : storyboardPayload(fenced, userText),
       userText,
     )
+    let finishReason = 'stop'
+    if (model.includes('json-length')) {
+      content = '{"shots":[{"scale":"中景","sceneDescription":"截断'
+      finishReason = 'length'
+    } else if (model.includes('json-repair') && !repairing) {
+      content = '这不是合法 JSON：<<<broken>>>'
+    } else if (model.includes('json-think') && !repairing) {
+      content = `<think>先推理一下</think>\n${content}`
+    }
     send(res, 200, {
       id: 'chatcmpl-mock',
-      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finishReason }],
     })
     return
   }

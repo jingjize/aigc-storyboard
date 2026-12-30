@@ -11,7 +11,7 @@ import {
   hasSceneReferenceInstruction,
   type PromptReferenceContext,
 } from './promptCanon'
-import { extractJsonText, StoryboardParseError } from './parseStoryboard'
+import { parseModelJson, StoryboardParseError } from './jsonExtract'
 import { CAMERA_MOVES, SHOT_SCALES } from './types'
 import { applyComposedVideoPrompts, deriveBeatsFromShot, ensureAntiRushLine, normalizeBeats, shouldRecomposeVideoPrompt, syncShotFromBeats } from './shotBeats'
 
@@ -260,6 +260,7 @@ export function buildRefineShotMessages(input: RefineShotInput): Array<{ role: '
       role: 'system',
       content: [
         '你是分镜导演，负责按用户指令精准修改单个镜头。只输出 JSON，不要解释。',
+        'JSON 字符串里的中文对话使用中文全角引号 “”，不要写未转义的英文双引号。',
         '必须严格按用户的 instruction 和 scope 重写对应字段，不要擅自扩大或缩小修改范围。',
         scopeRule,
         'JSON 必须包含：shotType, cameraMove, durationSec, visual, dialogue, audio, beats, imagePrompt, imagePromptEn, videoPrompt, videoPromptEn。',
@@ -397,7 +398,7 @@ export function parseRefinedShot(
   const scope = normalizeRefineScope(scopeValue)
   let parsed: unknown
   try {
-    parsed = JSON.parse(extractJsonText(raw)) as unknown
+    parsed = parseModelJson(raw)
   } catch (error) {
     if (error instanceof StoryboardParseError) throw error
     throw new StoryboardParseError('单镜头完善 JSON 无法解析。')

@@ -1,6 +1,6 @@
 import type { Shot } from '../../src/types/storyboard'
 import { analyzeDialoguePacing } from './dialoguePacing'
-import { extractJsonText, StoryboardParseError } from './parseStoryboard'
+import { parseModelJson, StoryboardParseError } from './jsonExtract'
 import {
   applyLocalShotRefine,
   instructionWantsParkDay,
@@ -116,6 +116,7 @@ export function buildRefineStoryboardMessages(input: RefineStoryboardInput): Arr
       role: 'system',
       content: [
         '你是分镜导演，负责按一条全局指令统一修改整部分镜。只输出 JSON，不要解释。',
+        'JSON 字符串里的中文对话使用中文全角引号 “”，不要写未转义的英文双引号。',
         '必须返回与输入 shots 数量一致、顺序对应的完整镜头数组。不要增删镜头，不要打乱顺序。',
         '必须严格按用户的 instruction 和 scope 重写对应字段，不要擅自扩大或缩小修改范围。',
         scopeRule,
@@ -208,7 +209,7 @@ export function parseRefinedStoryboard(
   const scope = normalizeRefineScope(scopeValue)
   let parsed: unknown
   try {
-    parsed = JSON.parse(extractJsonText(raw)) as unknown
+    parsed = parseModelJson(raw)
   } catch (error) {
     if (error instanceof StoryboardParseError) throw error
     throw new StoryboardParseError('全片修改 JSON 无法解析。')
